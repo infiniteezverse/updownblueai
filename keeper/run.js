@@ -83,8 +83,11 @@ async function main() {
     const [vault, , , aiAddr] = await hub.getVault();
     if (n18(vault) < VAULT_MIN) await (await hub.depositToVault(ethers.parseEther(String(VAULT_MIN)))).wait();
     if (aiAddr.toLowerCase() !== aiSigner.address.toLowerCase()) await (await hub.setAiTrader(aiSigner.address)).wait();
-    if (n18(await provider.getBalance(aiSigner.address)) < 0.0015) {
-      await (await op.sendTransaction({ to: aiSigner.address, value: ethers.parseEther("0.004") })).wait();
+    // Base Sepolia gas is ~0.006 gwei: a trade costs ~0.000001 ETH. Keep Blue AI's wallet topped up in small amounts.
+    if (n18(await provider.getBalance(aiSigner.address)) < 0.0003) {
+      const opBal = n18(await provider.getBalance(opSigner.address));
+      const send = Math.min(0.001, opBal * 0.3);
+      if (send >= 0.00002) await (await op.sendTransaction({ to: aiSigner.address, value: ethers.parseEther(send.toFixed(8)) })).wait();
     }
     if (!log.ai.seasonStart) {
       // the AI's whole bankroll for the season; it is never topped up, so its balance is its real score
@@ -255,7 +258,9 @@ async function main() {
   status.vault = { balance: +n18(vault).toFixed(2), fees: +n18(fees).toFixed(2), pnl: +n18(vpnl).toFixed(2) };
   status.ai = { address: aiSigner.address, tusd: +n18(await token.balanceOf(aiSigner.address)).toFixed(2), gasEth: +Number(ethers.formatEther(await provider.getBalance(aiSigner.address))).toFixed(5) };
   status.operator = { address: opSigner.address, gasEth: +Number(ethers.formatEther(await provider.getBalance(opSigner.address))).toFixed(5) };
-  if (status.operator.gasEth < 0.005) status.errors.push(`operator gas low (${status.operator.gasEth} ETH): top up ${opSigner.address} from a Base Sepolia faucet`);
+  const topUp = `top up ${opSigner.address} from a Base Sepolia faucet`;
+  if (status.operator.gasEth < 0.0002) status.errors.push(`operator gas critically low (${status.operator.gasEth} ETH): ${topUp}`); // fails the run -> GitHub emails you
+  else if (status.operator.gasEth < 0.001) status.warnings.push(`operator gas getting low (${status.operator.gasEth} ETH): ${topUp}`);
   log.model = MODEL;
   log.policy = POLICY;
   log.updatedAt = status.lastRun;

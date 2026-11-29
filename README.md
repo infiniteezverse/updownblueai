@@ -56,7 +56,7 @@ within 3 days, anyone can cancel it, and positions are paid at the final price.
 
 ## Go live (one time, about 15 minutes)
 
-1. Create a fresh wallet for the operator (testnet only). Fund it with ~0.05 Base Sepolia ETH from the
+1. Create a fresh wallet for the operator (testnet only). Fund it with Base Sepolia ETH (0.0001 deploys it; ~0.005 runs it for a month) from the
    [Coinbase faucet](https://portal.cdp.coinbase.com/products/faucet).
 2. Put this folder in a **public** GitHub repo. Free Pages needs a public repo; the key stays secret.
 3. **Settings → Secrets and variables → Actions:** add `OPERATOR_KEY`. Optionally add `RPC_URL` (Alchemy or QuickNode).
