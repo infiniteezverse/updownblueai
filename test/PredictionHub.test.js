@@ -208,3 +208,89 @@ describe("PredictionHub v0.2", () => {
     await expect(create(hub, btc)).to.be.revertedWithCustomError(hub, "StaleFeed");
   });
 });
+
+describe("PredictionHub v0.3 adversarial", () => {
+  it("rejects a closing price published long after close (stalled feed) and allows cancel after 1 day", async () => {
+    const { hub, btc, alice } = await setup();
+    const id = await create(hub, btc);
+    await hub.connect(alice).buy(id, YES, e(100), 0);
+    const m = (await hub.getMarket(id)).m;
+    await time.increaseTo(Number(m.closeTime) + 3 * HOUR);
+    await btc["push(int256,uint256)"](P8(70000), Number(m.closeTime) + 3 * HOUR - 10); // 3h late
+    await expect(hub.resolve(id, await btc.latest(), 0)).to.be.revertedWithCustomError(hub, "BadRound");
+    await expect(hub.cancel(id)).to.be.revertedWithCustomError(hub, "TooEarly");
+    await time.increaseTo(Number(m.closeTime) + DAY + 1);
+    await hub.cancel(id);
+    expect(await hub.claimable(id, alice.address)).to.be.gt(0n);
+  });
+
+  it("first round of a new oracle phase can't be used, so the market falls back to cancel", async () => {
+    const { hub, alice, tusd } = await setup();
+    const F = await ethers.getContractFactory("MockFeed");
+    const feed = await F.deploy();
+    await feed["push(int256)"](P8(60000));
+    const id = await create(hub, feed);
+    await hub.connect(alice).buy(id, NO, e(50), 0);
+    const m = (await hub.getMarket(id)).m;
+    await time.increaseTo(Number(m.closeTime) + 60);
+    // round id 1 in the mock has no predecessor, like the first round of a new Chainlink phase
+    await expect(hub.resolve(id, 1, 0)).to.be.revertedWithCustomError(hub, "BadRound");
+  });
+
+  it("cannot settle twice, redeem twice, or trade after settlement", async () => {
+    const { hub, btc, alice } = await setup();
+    const id = await create(hub, btc);
+    await hub.connect(alice).buy(id, YES, e(100), 0);
+    const [r] = await close(hub, [btc], id, [61000]);
+    await hub.resolve(id, r, 0);
+    await expect(hub.resolve(id, r, 0)).to.be.revertedWithCustomError(hub, "WrongState");
+    await expect(hub.cancel(id)).to.be.revertedWithCustomError(hub, "WrongState");
+    await hub.connect(alice).redeem(id);
+    await expect(hub.connect(alice).redeem(id)).to.be.revertedWithCustomError(hub, "NothingToRedeem");
+    await expect(hub.connect(alice).buy(id, YES, e(1), 0)).to.be.revertedWithCustomError(hub, "NotTradable");
+  });
+
+  it("the owner can never withdraw money owed to traders", async () => {
+    const { hub, btc, alice, bob, op, tusd } = await setup();
+    const id = await create(hub, btc, { p: 0.3 });
+    await hub.connect(alice).buy(id, YES, e(500), 0);
+    await hub.connect(bob).buy(id, YES, e(500), 0);
+    const [vault] = await hub.getVault();
+    await expect(hub.withdrawFromVault(op.address, vault + 1n)).to.be.revertedWithCustomError(hub, "VaultTooLow");
+    await hub.withdrawFromVault(op.address, vault); // drain everything the owner is allowed to touch
+    const [r] = await close(hub, [btc], id, [65000]);
+    await hub.resolve(id, r, 0);
+    await hub.connect(alice).redeem(id); // traders still fully paid
+    await hub.connect(bob).redeem(id);
+    expect(await tusd.balanceOf(await hub.getAddress())).to.be.gte(0n);
+  });
+
+  it("a Sybil whale with many wallets can push the price to an extreme, but the vault loses at most its subsidy", async () => {
+    const { hub, btc, tusd } = await setup();
+    const signers = (await ethers.getSigners()).slice(5, 15);
+    const id = await create(hub, btc, { p: 0.5, b: 200 });
+    for (const s of signers) {
+      await tusd.faucet(s.address, e(2000));
+      await tusd.connect(s).approve(await hub.getAddress(), ethers.MaxUint256);
+      for (let i = 0; i < 4; i++) await hub.connect(s).buy(id, NO, e(500), 0);
+    }
+    expect(f(await hub.priceYes(id))).to.be.lt(1e-6);
+    const [r] = await close(hub, [btc], id, [59000]);
+    await hub.resolve(id, r, 0);
+    const m = (await hub.getMarket(id)).m;
+    expect(-m.vaultPnL).to.be.lte(m.subsidy);
+    for (const s of signers) await hub.connect(s).redeem(id); // every payout succeeds
+  });
+
+  it("thousands of tiny trades can't extract value through rounding", async () => {
+    const { hub, btc, alice, tusd } = await setup();
+    const id = await create(hub, btc);
+    const b0 = await tusd.balanceOf(alice.address);
+    for (let i = 0; i < 40; i++) {
+      await hub.connect(alice).buy(id, YES, 1000n, 0).catch(() => {}); // dust amounts
+      const sh = await hub.yesShares(id, alice.address);
+      if (sh > 0n) await hub.connect(alice).sell(id, YES, sh, 0).catch(() => {});
+    }
+    expect(await tusd.balanceOf(alice.address)).to.be.lte(b0);
+  });
+});

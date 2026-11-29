@@ -30,7 +30,8 @@ const B_BRAIN = env("B_BRAIN", 200);
 const BRAIN_SLOTS = env("BRAIN_SLOTS", 2);
 const VAULT_MIN = env("VAULT_MIN", 3000);
 const AI_BANKROLL = env("AI_BANKROLL", 10000);
-const CANCEL_DELAY = 3 * 86400;
+// read from the deployed contract (v0.2: 3 days, no settle window; v0.3: 1 day, 2-hour window)
+let CANCEL_DELAY = 3 * 86400, MAX_SETTLE_DELAY = Infinity;
 
 const KIND = ["UP_DOWN", "MOVE", "ABOVE", "OUTPERFORM"];
 const STATE = ["None", "Open", "Resolved", "Cancelled"];
@@ -80,6 +81,8 @@ async function main() {
   };
   const activity = (a) => log.activity.unshift({ t: new Date().toISOString(), ...a });
   const now = Number((await provider.getBlock("latest")).timestamp);
+  try { CANCEL_DELAY = Number(await hub.CANCEL_DELAY()); } catch {}
+  try { MAX_SETTLE_DELAY = Number(await hub.MAX_SETTLE_DELAY()); } catch {}
 
   // ---------------------------------------------------------------- 1. housekeeping
   try {
@@ -124,9 +127,12 @@ async function main() {
       const ra = await firstRoundAtOrAfter(fa, Number(m.closeTime));
       let rb = 0n;
       if (KIND[Number(m.kind)] === "OUTPERFORM") rb = await firstRoundAtOrAfter(new ethers.Contract(m.feedB, ABI.feed, provider), Number(m.closeTime));
-      if (ra && (KIND[Number(m.kind)] !== "OUTPERFORM" || rb)) { await (await hub.resolve(id, ra, rb || 0n)).wait(); status.resolved.push(id); }
+      const roundAt = async (feed, r) => Number((await feed.getRoundData(r))[3]);
+      const tooLate = (ra && (await roundAt(fa, ra)) > Number(m.closeTime) + MAX_SETTLE_DELAY) ||
+        (rb && (await roundAt(new ethers.Contract(m.feedB, ABI.feed, provider), rb)) > Number(m.closeTime) + MAX_SETTLE_DELAY);
+      if (ra && !tooLate && (KIND[Number(m.kind)] !== "OUTPERFORM" || rb)) { await (await hub.resolve(id, ra, rb || 0n)).wait(); status.resolved.push(id); }
       else if (now >= Number(m.closeTime) + CANCEL_DELAY) { await (await hub.cancel(id)).wait(); status.resolved.push(id); }
-      else { status.warnings.push(`market ${id}: waiting for a feed round after close`); continue; }
+      else { status.warnings.push(`market ${id}: ${tooLate ? "feed stalled past the settle window; cancel opens after the delay" : "waiting for a feed round after close"}`); continue; }
 
       const after = (await hub.getMarket(id)).m;
       const rec = log.markets[id];

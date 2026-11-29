@@ -18,6 +18,9 @@ pragma solidity ^0.8.24;
  *   OUTPERFORM YES if A's % change beats B's % change
  *
  * Trading is open from creation until `lockTime`, which is well before `closeTime`.
+ * Settlement needs the first feed round after close, published within MAX_SETTLE_DELAY of it.
+ * If the feed stalls, nobody can settle on a stale-forward price; after CANCEL_DELAY anyone can
+ * cancel and every position is paid at the final market price.
  * Losers fund winners through the market maker; the vault only covers the imbalance.
  */
 
@@ -93,7 +96,8 @@ contract PredictionHub is Ownable, ReentrancyGuard {
     uint256 public constant MAX_PROB = 0.97e18;
     uint256 public constant MAX_FEED_STALENESS = 3 hours;
     uint256 public constant MIN_LOCK_GAP = 1 hours;      // trading must lock at least this long before close
-    uint256 public constant CANCEL_DELAY = 3 days;
+    uint256 public constant CANCEL_DELAY = 1 days;
+    uint256 public constant MAX_SETTLE_DELAY = 2 hours;  // a closing price published later than this is not trusted
     uint256 private constant DUST = 1e12;
 
     uint256 public vaultBalance;
@@ -357,7 +361,7 @@ contract PredictionHub is Ownable, ReentrancyGuard {
     function _closePrice(address feed, uint80 roundId, uint64 closeTime) internal view returns (int256 price) {
         uint256 at;
         (, price,, at,) = IPriceFeed(feed).getRoundData(roundId);
-        if (price <= 0 || at < closeTime) revert BadRound();
+        if (price <= 0 || at < closeTime || at > closeTime + MAX_SETTLE_DELAY) revert BadRound();
         try IPriceFeed(feed).getRoundData(roundId - 1) returns (uint80, int256, uint256, uint256 prevAt, uint80) {
             if (prevAt >= closeTime) revert BadRound(); // must be the FIRST round at/after close
         } catch { revert BadRound(); }
@@ -384,7 +388,7 @@ contract PredictionHub is Ownable, ReentrancyGuard {
         emit Resolved(id, yes ? Side.YES : Side.NO, a, bEnd, m.vaultPnL);
     }
 
-    /// Safety valve: unresolved 3 days after close -> anyone can cancel; positions pay at the final crowd price.
+    /// Safety valve: unresolved 1 day after close -> anyone can cancel; positions pay at the final market price.
     function cancel(uint256 id) external {
         Market storage m = markets[id];
         if (m.state != State.Open) revert WrongState();

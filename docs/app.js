@@ -545,7 +545,9 @@ async function settle(id) {
   const m = byId.get(id);
   if (!signer) { await connect(); if (!signer) return; }
   const now = Date.now() / 1000 + (Math.abs(chainOffset) > 60 ? chainOffset : 0);
-  if (now >= m.closeTime + 3 * 86400) return send("Cancelling (paid at the final market price)", (h) => h.cancel(id));
+  let cancelAfter = 3 * 86400;
+  try { cancelAfter = Number(await hub.CANCEL_DELAY()); } catch {}
+  if (now >= m.closeTime + cancelAfter) return send("Cancelling (paid at the final market price)", (h) => h.cancel(id));
   toast("Finding Chainlink's closing price…");
   try {
     const ra = await firstRoundAfter(m.feedA, m.closeTime);
