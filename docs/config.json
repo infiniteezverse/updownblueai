@@ -1,0 +1,21 @@
+{
+  "network": "baseSepolia",
+  "chainId": 84532,
+  "chainName": "Base Sepolia",
+  "rpc": "https://sepolia.base.org",
+  "explorer": "https://sepolia.basescan.org",
+  "hub": "0xC17ED07a70f085a4C5836De34b6c19640766b77c",
+  "token": "0xb196dF40b9316406D439fe90c71D9DbE9e6a8B85",
+  "operator": "0x270a46ef4556358426b9d4c8AaD061cE6e168F5E",
+  "deployedAt": "2026-11-29T19:24:33.714Z",
+  "assets": [
+    {
+      "symbol": "BTC",
+      "feed": "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298"
+    },
+    {
+      "symbol": "ETH",
+      "feed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1"
+    }
+  ]
+}
