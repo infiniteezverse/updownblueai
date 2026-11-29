@@ -1,6 +1,1 @@
-{
-  "lastRun": "2026-11-29T19:40:21.641Z",
-  "errors": [
-    "invalid BytesLike value (argument=\"value\", value=\"0x331159f8714e9cf3f43fc5e46927db4a9d466cf67b616106cdc9d38e019f05d6\\n\", code=INVALID_ARGUMENT, version=6.17.0)"
-  ]
-}
+{"lastRun":"2026-11-29T19:41:37Z","errors":["Rotating the operator key; next hourly run resumes."]}

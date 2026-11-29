@@ -51,11 +51,16 @@ async function firstRoundAtOrAfter(feed, ts) {
   return base + hi;
 }
 
+// Never let a secret reach a log, status file or error message.
+const KEY = (process.env.OPERATOR_KEY || "").trim();
+const redact = (msg) => String(msg).split(KEY || "\u0000").join("[redacted]").replace(/0x[0-9a-fA-F]{64}/g, (h) => (h.length === 66 ? "0x…[64-hex redacted]" : h));
+
 async function main() {
-  if (!process.env.OPERATOR_KEY) throw new Error("OPERATOR_KEY is not set");
+  if (!KEY) throw new Error("OPERATOR_KEY is not set");
+  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(KEY)) throw new Error("OPERATOR_KEY is not a 64-character hex private key (check for extra spaces or quotes)");
   const provider = new ethers.JsonRpcProvider(process.env.RPC_URL || CONFIG.rpc, CONFIG.chainId, { staticNetwork: true });
-  const opSigner = new ethers.Wallet(process.env.OPERATOR_KEY, provider);
-  const aiSigner = new ethers.Wallet(ethers.keccak256(ethers.concat([process.env.OPERATOR_KEY, ethers.toUtf8Bytes("updownblueai-trader")])), provider);
+  const opSigner = new ethers.Wallet(KEY, provider);
+  const aiSigner = new ethers.Wallet(ethers.keccak256(ethers.concat([KEY.startsWith("0x") ? KEY : "0x" + KEY, ethers.toUtf8Bytes("updownblueai-trader")])), provider);
   const op = new ethers.NonceManager(opSigner);
   const ai = new ethers.NonceManager(aiSigner);
   const hub = new ethers.Contract(CONFIG.hub, ABI.hub, op);
@@ -71,7 +76,7 @@ async function main() {
   const err = (where, e) => {
     let name = e?.revert?.name;
     if (!name) { try { name = hub.interface.parseError(e?.data || e?.info?.error?.data || "0x")?.name; } catch {} }
-    status.errors.push(`${where}: ${name || e.shortMessage || e.message}`);
+    status.errors.push(redact(`${where}: ${name || e.shortMessage || e.message}`));
   };
   const activity = (a) => log.activity.unshift({ t: new Date().toISOString(), ...a });
   const now = Number((await provider.getBlock("latest")).timestamp);
@@ -88,6 +93,10 @@ async function main() {
       const opBal = n18(await provider.getBalance(opSigner.address));
       const send = Math.min(0.001, opBal * 0.3);
       if (send >= 0.00002) await (await op.sendTransaction({ to: aiSigner.address, value: ethers.parseEther(send.toFixed(8)) })).wait();
+    }
+    if (log.ai.address && log.ai.address.toLowerCase() !== aiSigner.address.toLowerCase()) {
+      activity({ type: "season", text: `Blue AI moved to a new wallet; its previous season ended.` });
+      log.ai = {};
     }
     if (!log.ai.seasonStart) {
       // the AI's whole bankroll for the season; it is never topped up, so its balance is its real score
@@ -274,7 +283,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e);
-  try { fs.writeFileSync(STATUS_PATH, JSON.stringify({ lastRun: new Date().toISOString(), errors: [String(e.message || e)] }, null, 2) + "\n"); } catch {}
+  console.error(redact(e?.stack || e));
+  try { fs.writeFileSync(STATUS_PATH, JSON.stringify({ lastRun: new Date().toISOString(), errors: [redact(e?.shortMessage || e?.message || e)] }, null, 2) + "\n"); } catch {}
   process.exit(1);
 });
