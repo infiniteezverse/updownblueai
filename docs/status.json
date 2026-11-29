@@ -1,1 +1,24 @@
-{"lastRun":"2026-11-29T19:41:37Z","errors":["Rotating the operator key; next hourly run resumes."]}
+{
+  "lastRun": "2026-11-29T19:47:56.428Z",
+  "model": "vol-cluster-v0.2",
+  "created": [],
+  "resolved": [],
+  "trades": 1,
+  "warnings": [],
+  "errors": [],
+  "dataSource": "coingecko-hourly-7d",
+  "vault": {
+    "balance": 5127.23,
+    "fees": 1.02,
+    "pnl": 0
+  },
+  "ai": {
+    "address": "0x5A5eADadf5589875D1a8D115ab54506b5B3f9FB2",
+    "tusd": 9969.86,
+    "gasEth": 0.00099
+  },
+  "operator": {
+    "address": "0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A",
+    "gasEth": 0.00232
+  }
+}
