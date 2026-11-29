@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Up Down Blue AI · Testnet</title>
+  <meta name="description" content="A prediction market on Base where humans trade against each other and against an AI that plays by the same rules. Base Sepolia testnet: tokens have no value." />
+  <meta name="theme-color" content="#080a0f" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23080a0f%22/%3E%3Cpath d=%22M9 19l4-5 4 3 6-7%22 stroke=%22%230052ff%22 stroke-width=%222.6%22 fill=%22none%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E" />
+  <link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="fonts/ibm-plex-mono-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="notice">Testnet on Base Sepolia &nbsp;·&nbsp; tUSD has no value &nbsp;·&nbsp; not financial advice</div>
+
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <div class="lockup"><span class="word">UP DOWN</span><span class="pill">BLUE AI</span></div>
+        <div class="tagline">A prediction market where the machine plays too.</div>
+      </div>
+      <div class="wallet">
+        <span id="balance" class="balance hidden"></span>
+        <button id="claim" class="btn hidden" title="Free test tokens">+ 1,000 tUSD</button>
+        <button id="connect" class="btn primary">Connect wallet</button>
+      </div>
+    </header>
+
+    <div class="ledger" id="ledger"></div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab t-up active" data-tab="up" role="tab"><span class="glyph">▲</span>Up <span class="alt">long · yes</span></button>
+      <button class="tab t-down" data-tab="down" role="tab"><span class="glyph">▼</span>Down <span class="alt">short · no</span></button>
+      <button class="tab t-ai" data-tab="ai" role="tab"><span class="glyph"></span>Blue AI <span class="alt">forecasts · trades · record</span></button>
+    </nav>
+
+    <main>
+      <section id="view-trade">
+        <p class="lede" id="lede"></p>
+        <div class="section-head"><h2>Beat Blue AI</h2><div class="note">Six-hour rounds the AI chose because it believes it has an edge.<br>Trading locks two hours before the result.</div></div>
+        <div id="brain-markets" class="grid"></div>
+        <div class="section-head"><h2>Always on</h2><div class="note">BTC and ETH, up or down over 24 hours.<br>Trading locks eight hours before the result.</div></div>
+        <div id="general-markets" class="grid"></div>
+        <div class="section-head"><h2>Your <span id="side-word"></span> positions</h2><div class="note"><button id="claim-all" class="btn primary small hidden"></button></div></div>
+        <div id="my-positions" class="table"></div>
+      </section>
+
+      <section id="view-ai" class="hidden">
+        <div class="stats" id="ai-stats"></div>
+        <div class="section-head"><h2>Latest moves</h2><div class="note">Every forecast change and trade, with its reason.</div></div>
+        <div id="activity" class="feed"></div>
+        <div class="section-head"><h2>Standings</h2><div class="note">Humans and Blue AI, identical rules and fees.</div></div>
+        <div id="leaderboard" class="table"></div>
+        <div class="section-head"><h2>Track record</h2><div class="note">Accuracy at the lock, by question type. Lower Brier is better.</div></div>
+        <div id="record" class="table"></div>
+        <div class="section-head"><h2>How Blue AI trades</h2><div class="note" id="model-name"></div></div>
+        <div class="policy" id="policy"></div>
+      </section>
+
+      <details class="how">
+        <summary>How it works</summary>
+        <ol>
+          <li><b>Every market is a question about BTC or ETH,</b> settled straight from Chainlink price feeds on Base. Nobody settles by hand, including the AI.</li>
+          <li><b>Prices are probabilities.</b> One share pays 1 tUSD if you're right. Buying at 0.62 means the market thinks it's 62% likely. Your trade moves the price.</li>
+          <li><b>Losers pay winners.</b> A neutral platform vault always quotes a price and covers only the imbalance between Up and Down, with its worst case capped when the market opens. Every trade pays a 1% fee to the vault.</li>
+          <li><b>Blue AI is a player, not the house.</b> It has its own fixed bankroll and pays the same fees and limits as you. Each hour it re-forecasts, blends its view with the crowd's price (the more people trade, the more they sway it), and trades only when it disagrees by more than three points.</li>
+          <li><b>Change your mind until the lock:</b> eight hours before the result on 24h markets, two hours before on 6h rounds. Limits: 500 tUSD per trade, 2,000 per market.</li>
+        </ol>
+        <p class="small muted">You'll need a wallet (Coinbase Wallet, MetaMask or Rabby) and a little Base Sepolia ETH for gas, free from the <a href="https://portal.cdp.coinbase.com/products/faucet" target="_blank" rel="noopener">Coinbase faucet</a>. tUSD is free with the button at the top.</p>
+      </details>
+    </main>
+
+    <footer><span id="footer-left"></span><span>Built on Base · Settled by Chainlink · Open log</span></footer>
+  </div>
+
+  <div id="drawer" class="drawer hidden" role="dialog" aria-modal="true">
+    <div class="drawer-bg" data-close></div>
+    <div class="drawer-panel"><button class="x" data-close aria-label="Close">×</button><div id="drawer-body"></div></div>
+  </div>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

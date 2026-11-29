@@ -1,0 +1,66 @@
+name: Blue AI keeper + site
+
+# Runs every hour (and on demand): settles finished markets, opens new ones, lets the AI trade,
+# updates the public AI log, and republishes the website. No server to babysit.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["docs/index.html", "docs/app.js", "docs/style.css", "docs/fonts/**"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: keeper
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --omit=dev
+
+      - name: Run AI keeper
+        id: keeper
+        if: github.event_name != 'push'
+        continue-on-error: true
+        env:
+          OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
+          RPC_URL: ${{ secrets.RPC_URL }}
+        run: |
+          if ! grep -q '"hub"' docs/config.json 2>/dev/null; then
+            echo "No deployment yet. Run the 'Deploy' workflow first."; exit 0
+          fi
+          node keeper/run.js
+
+      - name: Save AI log
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "updownblueai-keeper"
+          git config user.email "updownblueai-keeper@users.noreply.github.com"
+          git add docs/ai-log.json docs/status.json 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "keeper: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git pull --rebase --autostash && git push
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - uses: actions/deploy-pages@v4
+
+      - name: Report keeper failure
+        if: steps.keeper.outcome == 'failure'
+        run: |
+          echo "::error::Keeper reported a problem. See docs/status.json for details."
+          exit 1

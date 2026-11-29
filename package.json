@@ -1,0 +1,22 @@
+{
+  "name": "updownblueai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Up Down Blue AI: humans vs AI prediction market on Base (Sepolia testnet)",
+  "scripts": {
+    "test": "hardhat test",
+    "compile": "hardhat compile",
+    "deploy:testnet": "hardhat run scripts/deploy.js --network baseSepolia",
+    "keeper": "node keeper/run.js",
+    "local": "node scripts/local-demo.js"
+  },
+  "dependencies": {
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.6.1",
+    "@prb/math": "^4.2.4",
+    "hardhat": "^2.30.0"
+  }
+}

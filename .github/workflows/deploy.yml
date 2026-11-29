@@ -1,0 +1,47 @@
+name: Deploy (one time)
+
+# Deploys the contracts to Base Sepolia with the OPERATOR_KEY secret, saves the addresses
+# to docs/config.json, then starts the keeper, which opens the first markets and publishes the site.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Deploy a brand-new hub even if one exists (old markets stay on-chain)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx hardhat test
+      - run: node scripts/export-abi.js
+      - name: Deploy to Base Sepolia
+        env:
+          OPERATOR_KEY: ${{ secrets.OPERATOR_KEY }}
+          RPC_URL: ${{ secrets.RPC_URL }}
+          FORCE: ${{ inputs.force }}
+        run: npx hardhat run scripts/deploy.js --network baseSepolia
+      - name: Save addresses
+        run: |
+          git config user.name "updownblueai-keeper"
+          git config user.email "updownblueai-keeper@users.noreply.github.com"
+          if [ "${{ inputs.force }}" = "true" ]; then echo "{}" > docs/ai-log.json; fi
+          git add docs/config.json docs/abi.json docs/ai-log.json
+          git commit -m "deploy: Base Sepolia" || true
+          git push
+      - name: Start the keeper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run keeper.yml --ref main
