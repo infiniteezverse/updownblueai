@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["docs/index.html", "docs/app.js", "docs/style.css", "docs/fonts/**"]
+    paths: ["docs/index.html", "docs/app.js", "docs/style.css", "docs/fonts/**", "docs/config.json", ".github/workflows/keeper.yml"]
 
 permissions:
   contents: write
