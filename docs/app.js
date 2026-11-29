@@ -113,7 +113,16 @@ function pnlOf(book) {
 async function loadBooks() {
   const addrs = Array.from(await hub.getTraders());
   const all = await Promise.all(addrs.map(async (a) => ({ addr: a, book: await bookOf(a) })));
-  books = all.map(({ addr, book }) => ({ addr, book, pnl: pnlOf(book), markets: book.size, isAi: addr.toLowerCase() === aiAddr.toLowerCase() }));
+  books = all.map(({ addr, book }) => {
+    let settled = 0, wins = 0;
+    for (const p of book.values()) {
+      const m = byId.get(p.id);
+      if (m.state !== "Resolved") continue;
+      settled++;
+      if (p.yes * m.settle + p.no * (1 - m.settle) - p.net > 0) wins++;
+    }
+    return { addr, book, pnl: pnlOf(book), markets: book.size, settled, wins, isAi: addr.toLowerCase() === aiAddr.toLowerCase() };
+  });
   aiBook = books.find((b) => b.isAi)?.book || new Map();
   if (!account) return;
   $("#balance").textContent = `${num(n18(await token.balanceOf(account)))} tUSD`;
@@ -323,10 +332,12 @@ function renderAI() {
   const settled = Object.values(log.markets).filter((r) => r.result?.brier);
   const avg = (k) => (settled.length ? settled.reduce((a, r) => a + r.result.brier[k], 0) / settled.length : null);
   const f3 = (x) => (x == null ? "—" : x.toFixed(3));
+  const hits = settled.filter((r) => r.result.hit);
+  const hit = (k) => (hits.length ? `${Math.round((hits.filter((r) => r.result.hit[k]).length / hits.length) * 100)}%` : "—");
   $("#ai-stats").innerHTML = `
     <div><div class="label">Blue AI</div><div class="v ${ai ? cls(ai.pnl) : ""}">${ai ? signed(ai.pnl) : "—"}</div><div class="s">rank ${aiIdx >= 0 ? `${aiIdx + 1} of ${rank.length}` : "—"} · bankroll ${num(log.ai?.bankroll ?? 0, 0)}</div></div>
     <div><div class="label">All humans</div><div class="v ${cls(humans)}">${signed(humans)}</div><div class="s">${books.filter((b) => !b.isAi).length} players · open at today's price</div></div>
-    <div><div class="label">Brier at lock</div><div class="v">${f3(avg("aiLock"))}</div><div class="s">AI · market ${f3(avg("crowd"))} · naive ${f3(avg("naive"))}</div></div>
+    <div><div class="label">Accuracy vs results</div><div class="v">${hit("ai")}</div><div class="s">AI hit rate · market ${hit("crowd")}<br>Brier AI ${f3(avg("aiLock"))} · market ${f3(avg("crowd"))} · naive ${f3(avg("naive"))}</div></div>
     <div><div class="label">Platform vault</div><div class="v">${num(vault.balance, 0)}</div><div class="s">fees ${num(vault.fees)} · making markets ${signed(vault.pnl)}</div></div>`;
 
   $("#activity").innerHTML = log.activity?.length ? log.activity.slice(0, 30).map((a) => `
@@ -337,15 +348,19 @@ function renderAI() {
     <div class="tr ${b.isAi ? "is-ai" : ""}">
       <div><div class="t"><span class="mono faint">${String(i + 1).padStart(2, "0")}</span>&nbsp;&nbsp;${b.isAi ? '<span class="tag ai">Blue AI</span>' : short(b.addr)}${account && b.addr.toLowerCase() === account.toLowerCase() ? ' <span class="faint">· you</span>' : ""}</div></div>
       <div><div class="n ${cls(b.pnl)}">${signed(b.pnl)}</div><div class="s">profit / loss</div></div>
-      <div><div class="n">${b.markets}</div><div class="s">markets</div></div><div></div>
+      <div><div class="n">${b.settled ? `${Math.round((b.wins / b.settled) * 100)}%` : "—"}</div><div class="s">${b.settled ? `won ${b.wins} of ${b.settled} settled` : `${b.markets} market${b.markets === 1 ? "" : "s"}, none settled`}</div></div><div></div>
     </div>`).join("") : `<div class="empty">Nobody has traded yet.</div>`;
 
   const byKind = {};
-  for (const r of settled) { const k = (byKind[r.kind] ||= { n: 0, ai: 0, mk: 0 }); k.n++; k.ai += r.result.brier.aiLock; k.mk += r.result.brier.crowd; }
+  for (const r of settled) {
+    const k = (byKind[r.kind] ||= { n: 0, ai: 0, mk: 0, h: 0, ha: 0, hm: 0 });
+    k.n++; k.ai += r.result.brier.aiLock; k.mk += r.result.brier.crowd;
+    if (r.result.hit) { k.h++; k.ha += r.result.hit.ai ? 1 : 0; k.hm += r.result.hit.crowd ? 1 : 0; }
+  }
   $("#record").innerHTML = Object.keys(byKind).length ? Object.entries(byKind).map(([k, r]) => `
     <div class="tr"><div><div class="t">${KIND_LABEL[k]}</div><div class="s">${r.n} settled</div></div>
-    <div><div class="n blue">${(r.ai / r.n).toFixed(3)}</div><div class="s">Blue AI</div></div>
-    <div><div class="n">${(r.mk / r.n).toFixed(3)}</div><div class="s">market</div></div>
+    <div><div class="n blue">${(r.ai / r.n).toFixed(3)}${r.h ? ` · ${Math.round((r.ha / r.h) * 100)}%` : ""}</div><div class="s">Blue AI · Brier · hit rate</div></div>
+    <div><div class="n">${(r.mk / r.n).toFixed(3)}${r.h ? ` · ${Math.round((r.hm / r.h) * 100)}%` : ""}</div><div class="s">market · Brier · hit rate</div></div>
     <div class="actions"><span class="tag ${r.ai <= r.mk ? "ai" : "win"}">${r.ai <= r.mk ? "AI ahead" : "Humans ahead"}</span></div></div>`).join("")
     : `<div class="empty">The record fills in as markets settle.</div>`;
 
@@ -375,6 +390,22 @@ function spark(history) {
     <div class="legend"><span><i style="background:#f4f6f9"></i>Market (Yes / Up)</span><span><i style="background:#0052ff"></i>Blue AI model</span><span class="faint">dashed line = 50%</span></div>`;
 }
 
+function tradeItem(m, x, tx) {
+  const [w1, w2] = sideWords(m);
+  const pos = (p) => (!p ? "—" : [p.yes >= 0.01 ? `${num(p.yes, 0)} ${w1}` : "", p.no >= 0.01 ? `${num(p.no, 0)} ${w2}` : ""].filter(Boolean).join(" + ") || "flat");
+  const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+  return `<div class="item"><div class="when">${ago(x.t)}</div><div>
+    <b>${x.action === "buy" ? "Bought" : "Sold"} ${x.side === "YES" ? w1 : w2} · ${num(x.value, 0)} tUSD</b>
+    <div class="quote" style="margin-top:8px"><table>
+      ${row("Forecast", x.prevForecast != null ? `${pct(x.prevForecast)} → ${pct(x.forecast)}` : pct(x.forecast))}
+      ${row("Belief after human sway", `${pct(x.belief)}${x.sway != null ? ` (sway ${pct(x.sway)})` : ""}`)}
+      ${row("Market price", `${x.priceBefore.toFixed(2)} → ${x.priceAfter.toFixed(2)}`)}
+      ${row("Position", `${pos(x.posBefore)} → ${pos(x.posAfter)}`)}
+    </table></div>
+    ${x.changed ? `<div class="muted" style="margin-top:6px">What changed: ${esc(x.changed)}</div>` : ""}
+    <div class="muted">Why: ${esc(x.reason)}${tx(x.tx)}</div></div></div>`;
+}
+
 function openDrawer(id) {
   const m = byId.get(id), r = log.markets[id] || {};
   if (!m) return;
@@ -393,8 +424,11 @@ function openDrawer(id) {
     ${result}
     ${m.state === "Open" && pastClose(m) ? `<p class="rules" style="margin-top:14px">The result time has passed. Anyone can settle this market from Chainlink's price. <button class="btn primary small" id="drawer-settle">Settle now</button></p>` : ""}
     <div class="kv">
-      <div><div class="label">Market (Yes / Up)</div><div class="v">${m.price.toFixed(3)}</div></div>
-      <div><div class="label">Blue AI model</div><div class="v blue">${lastForecast(m) == null ? "—" : lastForecast(m).toFixed(3)}</div></div>
+      ${r.result?.crowdAtLock != null
+        ? `<div><div class="label">Market at lock</div><div class="v">${r.result.crowdAtLock.toFixed(3)}${r.result.hit ? ` <span class="${r.result.hit.crowd ? "up" : "down"}">${r.result.hit.crowd ? "hit" : "miss"}</span>` : ""}</div></div>
+           <div><div class="label">Blue AI at lock</div><div class="v blue">${r.result.aiAtLock.toFixed(3)}${r.result.hit ? ` <span class="${r.result.hit.ai ? "up" : "down"}">${r.result.hit.ai ? "hit" : "miss"}</span>` : ""}</div></div>`
+        : `<div><div class="label">Market (Yes / Up)</div><div class="v">${m.price.toFixed(3)}</div></div>
+           <div><div class="label">Blue AI model</div><div class="v blue">${lastForecast(m) == null ? "—" : lastForecast(m).toFixed(3)}</div></div>`}
       <div><div class="label">AI belief after sway</div><div class="v">${d ? d.belief.toFixed(3) : "—"}</div></div>
       <div><div class="label">Human sway</div><div class="v">${d ? pct(d.sway) : "—"}</div></div>
       <div><div class="label">AI position</div><div class="v" style="font-size:13px">${aiPosition(m)}</div></div>
@@ -407,7 +441,7 @@ function openDrawer(id) {
     <h4>Market vs Blue AI</h4>
     ${spark(r.history)}
     <h4>Blue AI trades</h4>
-    <div class="feed">${(r.trades || []).slice().reverse().map((x) => `<div class="item"><div class="when">${ago(x.t)}</div><div><b>${x.action === "buy" ? "Bought" : "Sold"} ${x.side === "YES" ? sideWords(m)[0] : sideWords(m)[1]} · ${num(x.value, 0)} tUSD</b> <span class="mono faint">${x.priceBefore.toFixed(2)} → ${x.priceAfter.toFixed(2)}</span><br><span class="muted">${esc(x.reason)}</span>${tx(x.tx)}</div></div>`).join("")
+    <div class="feed">${(r.trades || []).slice().reverse().map((x) => tradeItem(m, x, tx)).join("")
       || `<p class="rules">No trades yet.${d?.action === "hold" ? " Holding: " + esc(d.reason) + "." : ""}</p>`}</div>
     <h4>Forecast revisions</h4>
     <div class="feed">${(r.forecasts || []).slice().reverse().slice(0, 12).map((f) => `<div class="item"><div class="when">${ago(f.t)}</div><div class="mono">${f.p.toFixed(3)} <span class="faint">spot ${usd(f.spot)}</span></div></div>`).join("") || `<p class="rules">None yet.</p>`}</div>

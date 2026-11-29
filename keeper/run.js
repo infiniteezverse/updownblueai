@@ -8,7 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const { ethers } = require("ethers");
-const { loadContext, probability, MODEL } = require("./forecast");
+const { loadContext, probability, dailyVolPct, MODEL } = require("./forecast");
 const { pick } = require("./questions");
 const { POLICY, decide } = require("./trader");
 
@@ -148,6 +148,9 @@ async function main() {
             aiOpen: +(((rec.forecasts[0]?.p ?? rec.openProb) - y) ** 2).toFixed(4), aiLock: +((lastAi - y) ** 2).toFixed(4),
             crowd: +((crowd - y) ** 2).toFixed(4), naive: +((rec.openProb - y) ** 2).toFixed(4),
           },
+          // plain hit rate: did the side it leaned towards (>50%) actually happen?
+          hit: cancelled ? null : { ai: (lastAi > 0.5) === (y === 1), crowd: (crowd > 0.5) === (y === 1) },
+          aiAtLock: +lastAi.toFixed(4), crowdAtLock: +crowd.toFixed(4),
           aiPnL: +aiPnL.toFixed(2), vaultPnL: +n18(after.vaultPnL).toFixed(2),
         };
         rec.state = STATE[Number(after.state)];
@@ -216,6 +219,7 @@ async function main() {
     const forecast = probability(q, ctx, "ai");
     const price = n18(v.priceYes);
     const last = rec.forecasts[rec.forecasts.length - 1];
+    const prev = last ? { p: last.p, spot: last.spot, t: last.t } : null;
     if (!last || Math.abs(last.p - forecast) >= 0.01) rec.forecasts.push({ t: new Date().toISOString(), p: +forecast.toFixed(4), spot: spot[rec.a] });
     rec.history.push({ t: new Date().toISOString(), price: +price.toFixed(4), ai: +forecast.toFixed(4) });
     rec.history = rec.history.slice(-96);
@@ -228,14 +232,29 @@ async function main() {
       rec.lastDecision = { t: new Date().toISOString(), ...Object.fromEntries(Object.entries(plan).map(([k, x]) => [k, typeof x === "number" ? +x.toFixed(4) : x])) };
       if (plan.action === "hold") continue;
       const why = `Forecast ${pc(forecast)}, crowd ${pc(price)}, human sway ${pc(plan.sway)} → belief ${pc(plan.belief)}.`;
+      // what changed in the data since its previous look at this market
+      const volKey = rec.kind === "OUTPERFORM" ? "SPREAD" : rec.a;
+      const move = prev?.spot ? (spot[rec.a] / prev.spot - 1) * 100 : null;
+      const changed = prev
+        ? `${rec.a} ${move >= 0 ? "+" : ""}${move.toFixed(2)}% since its last look; forecast ${pc(prev.p)} → ${pc(forecast)}; volatility ${dailyVolPct(ctx, volKey)}%/day.`
+        : `First look: ${rec.a} at $${Math.round(spot[rec.a]).toLocaleString("en-US")}, volatility ${dailyVolPct(ctx, volKey)}%/day.`;
+      const pos = (y, n) => ({ yes: +n18(y).toFixed(2), no: +n18(n).toFixed(2) });
+      const posBefore = pos(yes, no);
       const record = async (action, side, value, shares, tx) => {
         const after = n18(await hub.priceYes(id));
+        const [y2, n2] = await Promise.all([hub.yesShares(id, aiSigner.address), hub.noShares(id, aiSigner.address)]);
+        const posAfter = pos(y2, n2);
         rec.aiVolume += value;
-        const t = { t: new Date().toISOString(), action, side, value: +value.toFixed(2), shares: +shares.toFixed(2), priceBefore: +price.toFixed(4), priceAfter: +after.toFixed(4), forecast: +forecast.toFixed(4), belief: +plan.belief.toFixed(4), reason: why, tx };
+        const t = { t: new Date().toISOString(), action, side, value: +value.toFixed(2), shares: +shares.toFixed(2),
+          priceBefore: +price.toFixed(4), priceAfter: +after.toFixed(4),
+          prevForecast: prev ? prev.p : null, forecast: +forecast.toFixed(4), belief: +plan.belief.toFixed(4), sway: +plan.sway.toFixed(4),
+          posBefore, posAfter, changed, reason: why, tx };
         rec.trades.push(t);
         status.trades++;
         const word = rec.kind === "UP_DOWN" ? (side === "YES" ? "Up" : "Down") : (side === "YES" ? "Yes" : "No");
-        activity({ type: "trade", marketId: id, text: `${action === "sell" ? "Sold" : "Bought"} ${word} · ${value.toFixed(0)} tUSD. ${why} Price ${pc(price)} → ${pc(after)}.` });
+        const w = rec.kind === "UP_DOWN" ? ["Up", "Down"] : ["Yes", "No"];
+        const posTxt = (p) => [p.yes >= 0.01 ? `${p.yes.toFixed(0)} ${w[0]}` : "", p.no >= 0.01 ? `${p.no.toFixed(0)} ${w[1]}` : ""].filter(Boolean).join(" + ") || "flat";
+        activity({ type: "trade", marketId: id, text: `${action === "sell" ? "Sold" : "Bought"} ${word} · ${value.toFixed(0)} tUSD. ${changed} ${why} Price ${pc(price)} → ${pc(after)}. Position ${posTxt(posBefore)} → ${posTxt(posAfter)}.` });
       };
       if (plan.sellShares > 0.01) {
         const sideIdx = plan.towardYes ? 0 : 1; // sell the side that's against the new view
@@ -245,6 +264,7 @@ async function main() {
         const tx = await hubAi.sell(id, sideIdx, sh, (out * 97n) / 100n);
         await tx.wait();
         await record("sell", sideIdx ? "YES" : "NO", n18(out), n18(sh), tx.hash);
+        Object.assign(posBefore, pos(await hub.yesShares(id, aiSigner.address), await hub.noShares(id, aiSigner.address)));
       }
       if (plan.buyShares > 0.01 && plan.buyBudget > 1) {
         const sideIdx = plan.towardYes ? 1 : 0;

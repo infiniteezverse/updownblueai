@@ -37,7 +37,7 @@ The vault only covers the imbalance, and its maximum loss is fixed when the mark
 
 - Trading **locks 8h before** the price check on 24h markets and **2h before** on 6h Brain rounds, the same for everyone. The contract forces at least 1h.
 - Per-trade cap 500 tUSD, per-wallet-per-market cap 2,000 tUSD.
-- Accuracy is scored **at the lock**: the AI's last forecast before the lock vs the market price at the lock.
+- Accuracy is scored against the **actual Chainlink result**, using each side's probability at the lock (the same moment, with the same information): Blue AI's last forecast before the lock, and the market price at the lock. Two scores are published: the **Brier score** (probability accuracy, lower is better) and the **hit rate** (how often the side it leaned towards happened). A naive long-run baseline is scored too.
 - Everything is public: the contract on Basescan, plus `docs/ai-log.json` with every question, reason, forecast, trade,
   price history and result. It's committed to git every hour.
 
