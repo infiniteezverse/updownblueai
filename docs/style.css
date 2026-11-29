@@ -235,3 +235,13 @@ footer { border-top: 1px solid var(--hair); margin-top: 40px; padding: 18px 0 40
   .section-head .note { text-align: left; }
   .lede { font-size: 19px; }
 }
+
+/* wallet picker */
+.picker-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(460px, 92vw); background: var(--canvas); border: 1px solid var(--hair-strong); border-radius: var(--r); box-shadow: var(--lift); padding: 26px 24px 22px; }
+.picker-panel h3 { margin: 0 0 16px; font: 400 28px/1.2 var(--serif); }
+.picker-panel .x { position: absolute; right: 16px; top: 12px; background: none; border: 0; color: var(--muted); font: 300 26px/1 var(--sans); cursor: pointer; }
+.pick { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--hair); border-radius: 10px; padding: 14px 16px; margin-top: 10px; color: var(--text); cursor: pointer; transition: border-color .2s; }
+.pick:hover { border-color: var(--blue); }
+.pick-title { display: flex; align-items: center; gap: 8px; font: 500 15px/1.3 var(--sans); }
+.pick-sub { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+#pick-smart { border-color: rgba(0, 82, 255, .45); }

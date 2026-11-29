@@ -68,7 +68,7 @@
           <li><b>Blue AI is a player, not the house.</b> It has its own fixed bankroll and pays the same fees and limits as you. Each hour it re-forecasts, blends its view with the crowd's price (the more people trade, the more they sway it), and trades only when it disagrees by more than three points.</li>
           <li><b>Change your mind until the lock:</b> eight hours before the result on 24h markets, two hours before on 6h rounds. Limits: 500 tUSD per trade, 2,000 per market.</li>
         </ol>
-        <p class="small muted">You'll need a wallet (Coinbase Wallet, MetaMask or Rabby) and a little Base Sepolia ETH for gas, free from one of the <a href="https://docs.base.org/get-started/get-funds" target="_blank" rel="noopener">Base Sepolia faucets</a>. tUSD is free with the button at the top. After a market's result time, anyone can press <b>Settle</b> to settle it from Chainlink's price.</p>
+        <p class="small muted">Easiest: connect with a <b>Coinbase Smart Wallet</b> (a passkey sign-in), and gas is sponsored for you. With a browser wallet (MetaMask, Rabby) you'll need a little Base Sepolia ETH for gas, free from one of the <a href="https://docs.base.org/get-started/get-funds" target="_blank" rel="noopener">Base Sepolia faucets</a>. tUSD is free with the button at the top. After a market's result time, anyone can press <b>Settle</b> to settle it from Chainlink's price.</p>
       </details>
     </main>
 
@@ -78,6 +78,21 @@
   <div id="drawer" class="drawer hidden" role="dialog" aria-modal="true">
     <div class="drawer-bg" data-close></div>
     <div class="drawer-panel"><button class="x" data-close aria-label="Close">×</button><div id="drawer-body"></div></div>
+  </div>
+  <div id="picker" class="drawer hidden" role="dialog" aria-modal="true" aria-label="Connect a wallet">
+    <div class="drawer-bg" data-close-picker></div>
+    <div class="picker-panel">
+      <button class="x" data-close-picker aria-label="Close">×</button>
+      <h3>Connect</h3>
+      <button class="pick" id="pick-smart">
+        <span class="pick-title">Coinbase Smart Wallet <span class="tag ai">Gas free</span></span>
+        <span class="pick-sub">Sign in with a passkey. Nothing to install, no seed phrase, no test ETH needed: gas is sponsored by Up Down Blue AI.</span>
+      </button>
+      <button class="pick" id="pick-browser">
+        <span class="pick-title">Browser wallet</span>
+        <span class="pick-sub">MetaMask, Rabby or the Coinbase Wallet extension. Needs a little Base Sepolia ETH for gas (<a href="https://docs.base.org/get-started/get-funds" target="_blank" rel="noopener">get test ETH</a>).</span>
+      </button>
+    </div>
   </div>
   <div id="toast" class="toast hidden" role="status"></div>
   <script type="module" src="app.js"></script>

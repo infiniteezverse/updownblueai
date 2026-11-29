@@ -64,7 +64,9 @@ within 3 days, anyone can cancel it, and positions are paid at the final price.
 5. **Actions → "Deploy (one time)" → Run workflow.** It tests, deploys, saves the addresses and starts the keeper.
    The site goes live at `https://<user>.github.io/<repo>/`.
 
-Friends need a wallet and a little Base Sepolia ETH for gas. tUSD is free in-app.
+Friends can connect a **Coinbase Smart Wallet** (passkey sign-in, nothing to install) and play **gas-free**: the
+CDP Paymaster sponsors gas, but only for this game's contracts and functions (`buy`, `sell`, `redeem`, `redeemMany`,
+`resolve`, `cancel`, `claim`, `approve`), with a $50 testnet cap. Browser wallets still work and need a little Base Sepolia ETH.
 
 ## Develop locally
 

@@ -1,4 +1,5 @@
 import { ethers } from "./vendor/ethers.min.js";
+import { createCoinbaseWalletSDK } from "./vendor/cbwsdk.js";
 
 // ---------------------------------------------------------------- helpers
 const $ = (s) => document.querySelector(s);
@@ -19,6 +20,7 @@ const cls = (x) => (x >= 0 ? "up" : "down");
 
 let cfg, abi, log = { markets: {}, activity: [] }, status = null;
 let read, hub, token, signer, account, aiAddr = "";
+let walletKind = null, eip1193 = null, cbSdk = null; // "smart" (Coinbase Smart Wallet, gas sponsored) | "browser"
 let view = "up", markets = [], byId = new Map(), chainOffset = 0;
 let myBook = new Map(), aiBook = new Map(), books = [];
 let vault = { balance: 0, fees: 0, pnl: 0 };
@@ -40,16 +42,20 @@ async function boot() {
   $("#footer-left").innerHTML = `${cfg.chainName} · market ${ex(cfg.hub)} · tUSD ${ex(cfg.token)} · <a href="ai-log.json" target="_blank">raw AI log</a>`;
 
   document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => setView(b.dataset.tab)));
-  $("#connect").addEventListener("click", connect);
-  $("#claim").addEventListener("click", () => send("Minting 1,000 test tUSD", (t) => t.claim(), token));
+  $("#connect").addEventListener("click", () => (account ? null : $("#picker").classList.remove("hidden")));
+  $("#pick-smart").addEventListener("click", () => { $("#picker").classList.add("hidden"); connect("smart"); });
+  $("#pick-browser").addEventListener("click", () => { $("#picker").classList.add("hidden"); connect("browser"); });
+  document.querySelectorAll("[data-close-picker]").forEach((el) => el.addEventListener("click", () => $("#picker").classList.add("hidden")));
+  $("#claim").addEventListener("click", () => exec("Minting 1,000 test tUSD", [call(token, "claim", [])]));
   $("#claim-all").addEventListener("click", claimAll);
   document.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeDrawer));
   document.addEventListener("keydown", (e) => e.key === "Escape" && closeDrawer());
-  if (window.ethereum) {
-    window.ethereum.on?.("accountsChanged", () => location.reload());
-    window.ethereum.on?.("chainChanged", () => location.reload());
+  let last = null;
+  try { last = localStorage.getItem("udba-wallet"); } catch {}
+  if (last === "smart") await connect("smart", true);
+  else if (window.ethereum) {
     const accs = await window.ethereum.request({ method: "eth_accounts" }).catch(() => []);
-    if (accs.length) await connect();
+    if (accs.length) await connect("browser", true);
   }
   setView(location.hash.replace("#", "") || "up");
   await refresh();
@@ -461,35 +467,74 @@ function tick() {
 }
 
 // ---------------------------------------------------------------- wallet + actions
-async function connect() {
-  if (!window.ethereum) { toast("No wallet found. Install Coinbase Wallet or MetaMask, or open this page in your wallet's browser.", true); return; }
+const HEX_CHAIN = () => "0x" + cfg.chainId.toString(16);
+const call = (contract, fn, args) => ({ to: contract.target, data: contract.interface.encodeFunctionData(fn, args) });
+
+async function connect(kind = "browser", silent = false) {
   try {
-    let browser = new ethers.BrowserProvider(window.ethereum);
-    await browser.send("eth_requestAccounts", []);
-    const hex = "0x" + cfg.chainId.toString(16);
-    if ((await window.ethereum.request({ method: "eth_chainId" })) !== hex) {
-      try { await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] }); }
-      catch (e) {
-        if (e.code !== 4902) throw e;
-        await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: hex, chainName: cfg.chainName, rpcUrls: [cfg.rpc], blockExplorerUrls: cfg.explorer ? [cfg.explorer] : [], nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }] });
+    if (kind === "smart") {
+      cbSdk ||= createCoinbaseWalletSDK({ appName: "Up Down Blue AI", appChainIds: [cfg.chainId], preference: { options: "smartWalletOnly" } });
+      eip1193 = cbSdk.getProvider();
+      const accs = await eip1193.request({ method: silent ? "eth_accounts" : "eth_requestAccounts" });
+      if (!accs?.length) return;
+      try { await eip1193.request({ method: "wallet_switchEthereumChain", params: [{ chainId: HEX_CHAIN() }] }); } catch {}
+    } else {
+      if (!window.ethereum) { toast("No browser wallet found. Use the Coinbase Smart Wallet option (no install needed).", true); return; }
+      eip1193 = window.ethereum;
+      await eip1193.request({ method: silent ? "eth_accounts" : "eth_requestAccounts" });
+      if ((await eip1193.request({ method: "eth_chainId" })) !== HEX_CHAIN()) {
+        try { await eip1193.request({ method: "wallet_switchEthereumChain", params: [{ chainId: HEX_CHAIN() }] }); }
+        catch (e) {
+          if (e.code !== 4902) throw e;
+          await eip1193.request({ method: "wallet_addEthereumChain", params: [{ chainId: HEX_CHAIN(), chainName: cfg.chainName, rpcUrls: [cfg.rpc], blockExplorerUrls: cfg.explorer ? [cfg.explorer] : [], nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }] });
+        }
       }
-      browser = new ethers.BrowserProvider(window.ethereum);
     }
-    signer = await browser.getSigner();
+    eip1193.on?.("accountsChanged", () => location.reload());
+    eip1193.on?.("chainChanged", () => location.reload());
+    signer = await new ethers.BrowserProvider(eip1193).getSigner();
     account = await signer.getAddress();
-    $("#connect").textContent = short(account);
+    walletKind = kind;
+    try { localStorage.setItem("udba-wallet", kind); } catch {}
+    $("#connect").textContent = short(account) + (kind === "smart" ? " · gas free" : "");
     $("#connect").classList.remove("primary");
     await refresh();
-  } catch (e) { toast(explain(e), true); }
+  } catch (e) { if (!silent) toast(explain(e), true); }
 }
 
-async function send(label, fn, contract = hub) {
-  if (!signer) { await connect(); if (!signer) return false; }
+// Wait for a smart-wallet batch (EIP-5792) to land on-chain.
+async function waitForCalls(id) {
+  for (let i = 0; i < 90; i++) {
+    const st = await eip1193.request({ method: "wallet_getCallsStatus", params: [id] }).catch(() => null);
+    const done = st && (st.status === "CONFIRMED" || st.status === 200 || st.status === "success");
+    const failed = st && (st.status === 400 || st.status === 500 || st.status === "failure");
+    if (failed || (done && st.receipts?.some((r) => r.status === "0x0" || r.status === "reverted"))) throw new Error("The transaction reverted on-chain.");
+    if (done) return;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  throw new Error("Still waiting for Base. Check again in a minute.");
+}
+
+// One path for every action. Smart wallet: batched + gas sponsored by the paymaster. Browser wallet: one tx at a time.
+async function exec(label, calls) {
+  if (!account) { $("#picker").classList.remove("hidden"); return false; }
   try {
     toast(`${label} · confirm in your wallet`);
-    const tx = await fn(contract.connect(signer));
-    toast(`${label} · waiting for Base`);
-    await tx.wait();
+    if (walletKind === "smart") {
+      const res = await eip1193.request({ method: "wallet_sendCalls", params: [{
+        version: "1.0", chainId: HEX_CHAIN(), from: account, atomicRequired: true,
+        calls: calls.map((c) => ({ ...c, value: "0x0" })),
+        capabilities: cfg.paymasterUrl ? { paymasterService: { url: cfg.paymasterUrl } } : {},
+      }] });
+      toast(`${label} · waiting for Base`);
+      await waitForCalls(typeof res === "string" ? res : res.id);
+    } else {
+      for (const c of calls) {
+        const tx = await signer.sendTransaction(c);
+        toast(`${label} · waiting for Base`);
+        await tx.wait();
+      }
+    }
     toast(`${label} · done`);
     await refresh();
     return true;
@@ -500,15 +545,16 @@ async function buy(id, side) {
   const amt = Number(document.querySelector(`input[data-id="${id}"]`)?.value);
   if (!amt || amt <= 0) return toast("Enter an amount first.", true);
   if (amt > 500) return toast("Maximum 500 tUSD per trade.", true);
-  if (!signer) { await connect(); if (!signer) return; }
+  if (!account) { $("#picker").classList.remove("hidden"); return; }
   const amount = ethers.parseEther(String(amt));
   if ((await token.balanceOf(account)) < amount) return toast("Not enough tUSD. Use + 1,000 tUSD at the top for free test tokens.", true);
-  if ((await token.allowance(account, cfg.hub)) < amount) {
-    if (!(await send("Enabling tUSD (one time)", (t) => t.approve(cfg.hub, ethers.MaxUint256), token))) return;
-  }
   const [shares] = await hub.quoteBuy(id, side, amount);
+  const calls = [];
+  if ((await token.allowance(account, cfg.hub)) < amount) calls.push(call(token, "approve", [cfg.hub, ethers.MaxUint256]));
+  calls.push(call(hub, "buy", [id, side, amount, (shares * 98n) / 100n]));
   const word = sideWords(byId.get(id))[side === YES ? 0 : 1];
-  const ok = await send(`Buying ${word}`, (h) => h.buy(id, side, amount, (shares * 98n) / 100n));
+  // browser wallets do approve then buy as two transactions; the smart wallet does both in one confirmation
+  const ok = await exec(`Buying ${word}`, calls);
   if (ok) {
     const i = document.querySelector(`input[data-id="${id}"]`); if (i) i.value = "";
     const q = document.getElementById(`quote-${id}`); if (q) q.innerHTML = "";
@@ -520,7 +566,7 @@ async function sellPos(id, side, frac) {
   const shares = frac >= 1 ? held : held / 2n;
   if (shares === 0n) return;
   const [out] = await hub.quoteSell(id, side, shares);
-  await send(frac >= 1 ? "Closing position" : "Trimming half", (h) => h.sell(id, side, shares, (out * 98n) / 100n));
+  await exec(frac >= 1 ? "Closing position" : "Trimming half", [call(hub, "sell", [id, side, shares, (out * 98n) / 100n])]);
 }
 
 function pastClose(m) {
@@ -543,23 +589,23 @@ async function firstRoundAfter(feedAddr, ts) {
 // Anyone can settle: the contract checks the Chainlink round itself, so nobody can pick a convenient price.
 async function settle(id) {
   const m = byId.get(id);
-  if (!signer) { await connect(); if (!signer) return; }
+  if (!account) { $("#picker").classList.remove("hidden"); return; }
   const now = Date.now() / 1000 + (Math.abs(chainOffset) > 60 ? chainOffset : 0);
   let cancelAfter = 3 * 86400;
   try { cancelAfter = Number(await hub.CANCEL_DELAY()); } catch {}
-  if (now >= m.closeTime + cancelAfter) return send("Cancelling (paid at the final market price)", (h) => h.cancel(id));
+  if (now >= m.closeTime + cancelAfter) return exec("Cancelling (paid at the final market price)", [call(hub, "cancel", [id])]);
   toast("Finding Chainlink's closing price…");
   try {
     const ra = await firstRoundAfter(m.feedA, m.closeTime);
     const rb = m.kind === "OUTPERFORM" ? await firstRoundAfter(m.feedB, m.closeTime) : 0n;
     if (!ra || (m.kind === "OUTPERFORM" && !rb)) return toast("Chainlink hasn't published the closing price yet. Try again in a few minutes.", true);
-    if (await send("Settling from Chainlink", (h) => h.resolve(id, ra, rb))) closeDrawer();
+    if (await exec("Settling from Chainlink", [call(hub, "resolve", [id, ra, rb])])) closeDrawer();
   } catch (e) { toast(explain(e), true); }
 }
 
 async function claimAll() {
   const ids = [...myBook.values()].filter((p) => p.claim > 0).map((p) => p.id);
-  if (ids.length) await send("Collecting winnings", (h) => h.redeemMany(ids));
+  if (ids.length) await exec("Collecting winnings", [call(hub, "redeemMany", [ids])]);
 }
 
 const FRIENDLY = {
@@ -579,6 +625,7 @@ function explain(e) {
   if (name && FRIENDLY[name]) return FRIENDLY[name];
   const msg = String(e?.shortMessage || e?.message || e);
   if (/user rejected|denied|ACTION_REJECTED/i.test(msg)) return "Cancelled in your wallet.";
+  if (/paymaster|sponsor/i.test(msg)) return "Gas sponsorship isn't available right now. Try again, or use a browser wallet with a little test ETH.";
   if (/insufficient funds/i.test(msg)) return "You need a little Base Sepolia ETH for gas. Tap \"Get test ETH\" at the top for free faucets.";
   return msg.length > 160 ? msg.slice(0, 160) + "…" : msg;
 }
