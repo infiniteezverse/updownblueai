@@ -58,6 +58,8 @@ a:hover { border-bottom-color: var(--blue-ink); }
 .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 .btn.primary:hover { background: #1a63ff; }
 .btn.small { padding: 7px 10px; font-size: 12px; }
+.btn.ghost-link { border-color: var(--hair); color: var(--muted); border-bottom: 1px solid var(--hair); }
+.btn.ghost-link:hover { color: var(--text); border-color: var(--hair-strong); }
 
 /* ledger strip */
 .ledger { display: flex; gap: 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); margin-bottom: 26px; flex-wrap: wrap; }

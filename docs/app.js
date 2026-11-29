@@ -84,6 +84,7 @@ function norm(v) {
   const m = v.m;
   return {
     id: Number(v.id), kind: KIND[Number(m.kind)], category: Number(m.category), state: STATE[Number(m.state)],
+    feedA: m.feedA, feedB: m.feedB,
     question: m.question, openTime: Number(m.openTime), lockTime: Number(m.lockTime), closeTime: Number(m.closeTime),
     startA: Number(m.startA) / 1e8, startB: Number(m.startB) / 1e8, endA: Number(m.endA) / 1e8, endB: Number(m.endB) / 1e8,
     openProb: n18(m.openProb), price: n18(v.priceYes), tradable: v.tradable, settle: n18(m.settleProbYes),
@@ -189,7 +190,7 @@ function renderLedger() {
   const ai = books.find((b) => b.isAi)?.pnl ?? 0;
   const open = markets.filter((m) => m.state === "Open").length;
   $("#ledger").innerHTML = `
-    <div><div class="label">Humans</div><div class="v ${cls(humans)}">${signed(humans)}</div><div class="s">${books.filter((b) => !b.isAi).length} players · tUSD</div></div>
+    <div><div class="label">Humans</div><div class="v ${cls(humans)}">${signed(humans)}</div><div class="s">${books.filter((b) => !b.isAi).length} player${books.filter((b) => !b.isAi).length === 1 ? "" : "s"} · tUSD</div></div>
     <div><div class="label">Blue AI</div><div class="v ${cls(ai)}">${signed(ai)}</div><div class="s">fixed bankroll ${num(log.ai?.bankroll ?? 0, 0)}</div></div>
     <div><div class="label">Platform vault</div><div class="v ${cls(vault.pnl + vault.fees)}">${signed(vault.pnl + vault.fees)}</div><div class="s">incl. ${num(vault.fees)} in fees</div></div>
     <div><div class="label">Markets live</div><div class="v">${open}</div><div class="s">settled by Chainlink</div></div>`;
@@ -283,6 +284,7 @@ function statusTag(m, p) {
   }
   if (m.state === "Cancelled") return `<span class="tag">Refunded</span>`;
   if (m.tradable) return `<span class="tag open">Open</span>`;
+  if (pastClose(m)) return `<button class="btn primary small" data-settle="${m.id}">Settle</button>`;
   return `<span class="tag">Result in <span class="mono" data-until="${m.closeTime}"></span></span>`;
 }
 
@@ -308,6 +310,7 @@ function renderPositions(side) {
     </div>`;
   }).join("");
   box.querySelectorAll("[data-sell]").forEach((b) => b.addEventListener("click", () => sellPos(Number(b.dataset.sell), side, Number(b.dataset.frac))));
+  box.querySelectorAll("[data-settle]").forEach((b) => b.addEventListener("click", () => settle(Number(b.dataset.settle))));
   box.querySelectorAll("[data-detail]").forEach((b) => b.addEventListener("click", () => openDrawer(Number(b.dataset.detail))));
   tick();
 }
@@ -388,6 +391,7 @@ function openDrawer(id) {
     <p class="rules" style="margin-top:14px">${esc(r.rules || "")}</p>
     ${r.why ? `<p class="why">${esc(r.why)}</p>` : ""}
     ${result}
+    ${m.state === "Open" && pastClose(m) ? `<p class="rules" style="margin-top:14px">The result time has passed. Anyone can settle this market from Chainlink's price. <button class="btn primary small" id="drawer-settle">Settle now</button></p>` : ""}
     <div class="kv">
       <div><div class="label">Market (Yes / Up)</div><div class="v">${m.price.toFixed(3)}</div></div>
       <div><div class="label">Blue AI model</div><div class="v blue">${lastForecast(m) == null ? "—" : lastForecast(m).toFixed(3)}</div></div>
@@ -409,6 +413,7 @@ function openDrawer(id) {
     <div class="feed">${(r.forecasts || []).slice().reverse().slice(0, 12).map((f) => `<div class="item"><div class="when">${ago(f.t)}</div><div class="mono">${f.p.toFixed(3)} <span class="faint">spot ${usd(f.spot)}</span></div></div>`).join("") || `<p class="rules">None yet.</p>`}</div>
     <p class="small faint" style="margin-top:22px">Market #${m.id}${tx(r.tx)} · most the platform vault can lose here: ${num(m.subsidy)} tUSD</p>`;
   $("#drawer").classList.remove("hidden");
+  $("#drawer-settle")?.addEventListener("click", () => settle(id));
 }
 function closeDrawer() { $("#drawer").classList.add("hidden"); }
 
@@ -484,6 +489,38 @@ async function sellPos(id, side, frac) {
   await send(frac >= 1 ? "Closing position" : "Trimming half", (h) => h.sell(id, side, shares, (out * 98n) / 100n));
 }
 
+function pastClose(m) {
+  return m.state === "Open" && Date.now() / 1000 + (Math.abs(chainOffset) > 60 ? chainOffset : 0) >= m.closeTime;
+}
+
+// first Chainlink round at or after `ts` (binary search over the current phase)
+async function firstRoundAfter(feedAddr, ts) {
+  const feed = new ethers.Contract(feedAddr, abi.feed, read);
+  const [latestId, , , latestAt] = await feed.latestRoundData();
+  if (Number(latestAt) < ts) return null;
+  const base = (latestId >> 64n) << 64n;
+  let lo = 1n, hi = latestId - base;
+  const at = async (n) => { try { return Number((await feed.getRoundData(base + n))[3]); } catch { return 0; } };
+  if ((await at(lo)) >= ts) return null;
+  while (lo + 1n < hi) { const mid = (lo + hi) / 2n; if ((await at(mid)) >= ts) hi = mid; else lo = mid; }
+  return base + hi;
+}
+
+// Anyone can settle: the contract checks the Chainlink round itself, so nobody can pick a convenient price.
+async function settle(id) {
+  const m = byId.get(id);
+  if (!signer) { await connect(); if (!signer) return; }
+  const now = Date.now() / 1000 + (Math.abs(chainOffset) > 60 ? chainOffset : 0);
+  if (now >= m.closeTime + 3 * 86400) return send("Cancelling (paid at the final market price)", (h) => h.cancel(id));
+  toast("Finding Chainlink's closing price…");
+  try {
+    const ra = await firstRoundAfter(m.feedA, m.closeTime);
+    const rb = m.kind === "OUTPERFORM" ? await firstRoundAfter(m.feedB, m.closeTime) : 0n;
+    if (!ra || (m.kind === "OUTPERFORM" && !rb)) return toast("Chainlink hasn't published the closing price yet. Try again in a few minutes.", true);
+    if (await send("Settling from Chainlink", (h) => h.resolve(id, ra, rb))) closeDrawer();
+  } catch (e) { toast(explain(e), true); }
+}
+
 async function claimAll() {
   const ids = [...myBook.values()].filter((p) => p.claim > 0).map((p) => p.id);
   if (ids.length) await send("Collecting winnings", (h) => h.redeemMany(ids));
@@ -496,6 +533,9 @@ const FRIENDLY = {
   PositionLimit: "You've reached the 2,000 tUSD limit for this market.",
   NothingToRedeem: "Nothing to collect here.",
   InsufficientShares: "You don't hold that many shares.",
+  BadRound: "Chainlink hasn't published the closing price yet. Try again in a few minutes.",
+  TooEarly: "It's not time for the result yet.",
+  WrongState: "This market has already been settled.",
 };
 function explain(e) {
   let name = e?.revert?.name;
@@ -503,7 +543,7 @@ function explain(e) {
   if (name && FRIENDLY[name]) return FRIENDLY[name];
   const msg = String(e?.shortMessage || e?.message || e);
   if (/user rejected|denied|ACTION_REJECTED/i.test(msg)) return "Cancelled in your wallet.";
-  if (/insufficient funds/i.test(msg)) return "You need a little Base Sepolia ETH for gas. It's free from the Coinbase faucet (see How it works).";
+  if (/insufficient funds/i.test(msg)) return "You need a little Base Sepolia ETH for gas. Tap \"Get test ETH\" at the top for free faucets.";
   return msg.length > 160 ? msg.slice(0, 160) + "…" : msg;
 }
 
