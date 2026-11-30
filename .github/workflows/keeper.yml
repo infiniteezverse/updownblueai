@@ -4,7 +4,9 @@ name: Blue AI keeper + site
 # updates the public AI log, and republishes the website. No server to babysit.
 on:
   schedule:
-    - cron: "17 * * * *"
+    # GitHub drops scheduled runs under load, so ask often. The keeper is idempotent:
+    # settlement and new markets happen on any run; Blue AI trades at most once an hour.
+    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
   push:
     branches: [main]

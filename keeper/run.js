@@ -216,10 +216,16 @@ async function main() {
   if (toCreate.length) markets = (await hub.getLatestMarkets(120)).map((v) => ({ v, id: Number(v.id) }));
 
   // ---------------------------------------------------------------- 4. AI trader
-  let budget = POLICY.maxPerRun;
+  // The schedule fires every 15 minutes as insurance against skipped GitHub runs; Blue AI's
+  // forecasting and trading pass still happens at most once an hour.
+  const lastPass = log.ai.lastTradePass ? Date.parse(log.ai.lastTradePass) : 0;
+  const tradePass = Date.now() - lastPass >= 50 * 60 * 1000;
+  status.tradePass = tradePass;
+  if (tradePass) log.ai.lastTradePass = new Date().toISOString();
+  let budget = tradePass ? POLICY.maxPerRun : 0;
   for (const { v, id } of markets) {
     const m = v.m, rec = log.markets[id];
-    if (!rec || STATE[Number(m.state)] !== "Open") continue;
+    if (!rec || STATE[Number(m.state)] !== "Open" || !tradePass) continue;
     const hoursLeft = (Number(m.closeTime) - now) / 3600;
     const q = { kind: rec.kind, a: rec.a, param: rec.param, startA: rec.startA, startB: rec.startB, nowA: spot[rec.a], nowB: rec.bAsset ? spot[rec.bAsset] : 0, hoursLeft };
     const forecast = probability(q, ctx, "ai");
