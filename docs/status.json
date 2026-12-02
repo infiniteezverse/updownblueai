@@ -1,17 +1,17 @@
 {
-  "lastRun": "2026-12-01T20:30:05.375Z",
+  "lastRun": "2026-12-02T16:22:29.971Z",
   "model": "vol-cluster-v0.2",
   "created": [
-    14,
-    15,
-    16,
-    17
+    18,
+    19,
+    20,
+    21
   ],
   "resolved": [
-    13,
-    12,
-    7,
-    6
+    17,
+    16,
+    11,
+    10
   ],
   "trades": 2,
   "warnings": [],
@@ -19,17 +19,17 @@
   "dataSource": "coingecko-hourly-7d",
   "tradePass": true,
   "vault": {
-    "balance": 4485.8,
-    "fees": 13.27,
-    "pnl": -248.57
+    "balance": 4444.12,
+    "fees": 14.49,
+    "pnl": -284.9
   },
   "ai": {
     "address": "0x5A5eADadf5589875D1a8D115ab54506b5B3f9FB2",
-    "tusd": 10370.19,
-    "gasEth": 0.00096
+    "tusd": 10376.98,
+    "gasEth": 0.00095
   },
   "operator": {
     "address": "0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A",
-    "gasEth": 0.00201
+    "gasEth": 0.00199
   }
 }
