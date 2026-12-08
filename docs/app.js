@@ -194,6 +194,7 @@ function render() {
   $("#lede").innerHTML = side === YES
     ? "Back <b class='up'>Up</b>: the price ends higher, the big move happens, the level is beaten. <em>One share pays 1 tUSD if you're right.</em>"
     : "Back <b class='down'>Down</b>: lower, no big move, the level holds. <em>One share pays 1 tUSD if you're right.</em>";
+  $("#hero").innerHTML = heroCall(side);
   renderCards("#brain-markets", markets.filter((m) => m.tradable && m.category === 1), side,
     "Blue AI is choosing its next questions. New rounds open as soon as the current ones lock.");
   renderCards("#general-markets", markets.filter((m) => m.tradable && m.category === 0), side, "The next 24-hour markets open within the hour.");
@@ -209,6 +210,114 @@ function renderLedger() {
     <div><div class="label">Blue AI</div><div class="v ${cls(ai)}">${signed(ai)}</div><div class="s">fixed bankroll ${num(log.ai?.bankroll ?? 0, 0)}</div></div>
     <div><div class="label">Platform vault</div><div class="v ${cls(vault.pnl + vault.fees)}">${signed(vault.pnl + vault.fees)}</div><div class="s">incl. ${num(vault.fees)} in fees</div></div>
     <div><div class="label">Markets live</div><div class="v">${open}</div><div class="s">settled by Chainlink</div></div>`;
+}
+
+// ---------------------------------------------------------------- Blue Brain
+const brainOf = (m) => rec(m).brain || null;
+
+function meter(agreement) {
+  const on = Math.round(agreement / 10);
+  return `<span class="meter" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<i class="${i < on ? "on" : ""}"></i>`).join("")}</span>`;
+}
+
+function brainStrip(m) {
+  const b = brainOf(m);
+  if (!b) return `<div class="brain"><div class="brain-head"><span class="label">Blue Brain</span><span class="faint">warming up</span></div></div>`;
+  const stanceCls = (s) => (s === "Bullish" ? "up" : s === "Bearish" ? "down" : "faint");
+  return `
+    <div class="brain">
+      <div class="brain-head"><span class="label">Blue Brain</span><span class="regime">${esc(b.regimeTitle)}</span></div>
+      <div class="brain-rows">
+        ${b.display.map((d) => `<div class="brain-row"><span class="bn">${esc(d.name)}</span><span class="bp mono">${pct(d.p)}</span><span class="bs ${stanceCls(d.stance)}">${d.stance}</span></div>`).join("")}
+      </div>
+      <div class="agree"><span class="label">Brain agreement</span>${meter(b.agreement)}<span class="mono">${b.agreement}%</span><span class="faint">${esc(b.confidence)}</span></div>
+      <div class="final"><span class="label">Final forecast</span><span class="mono blue">${pct(b.forecast)}</span></div>
+    </div>`;
+}
+
+function whyCard(m, x) {
+  const b = x.brain;
+  if (!b) return "";
+  const [w1, w2] = sideWords(m);
+  return `
+    <div class="whycard">
+      <div class="label">Blue AI action</div>
+      <div class="wc-head">${x.action === "buy" ? "Bought" : "Sold"} ${x.side === "YES" ? w1 : w2}</div>
+      <div class="wc-row"><span>Forecast</span><span class="mono">${x.prevForecast != null ? `${pct(x.prevForecast)} → ${pct(x.forecast)}` : pct(x.forecast)}</span></div>
+      <ul class="wc-reasons">${b.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+      <div class="wc-row"><span>Confidence</span><span>${esc(b.confidence)} · ${b.agreement}% agreement</span></div>
+    </div>`;
+}
+
+function renderSurvival(settled) {
+  const rows = settled.filter((r) => r.result.brier.vol1 != null);
+  const MIN = 60, EDGE = 0.005;
+  const n = rows.length;
+  const avg = (f) => (n ? rows.reduce((a, r) => a + f(r), 0) / n : null);
+  const brain = avg((r) => r.result.brier.aiLock), vol1 = avg((r) => r.result.brier.vol1);
+  const edge = n ? vol1 - brain : null; // positive = the published Brain scores better
+  const status = n < MIN ? `Collecting: ${n} of ${MIN} markets settled with Brain data.`
+    : edge >= EDGE ? "Passing: the Brain beats the Volatility Brain alone by the required margin."
+    : "Failing: the rule is triggered. The Brain is removed and Blue AI reverts to the Volatility Brain alone.";
+  $("#survival").innerHTML = `
+    <div class="card survival">
+      <div class="kv">
+        <div><div class="label">Minimum sample</div><div class="v">${n} / ${MIN}</div></div>
+        <div><div class="label">Required edge</div><div class="v">+${EDGE.toFixed(3)} Brier</div></div>
+        <div><div class="label">Brain Brier</div><div class="v blue">${brain == null ? "—" : brain.toFixed(4)}</div></div>
+        <div><div class="label">Volatility Brain alone</div><div class="v">${vol1 == null ? "—" : vol1.toFixed(4)}</div></div>
+      </div>
+      <p class="rules" style="margin-top:14px">Edge so far: <span class="mono ${edge == null ? "" : edge >= EDGE ? "up" : "down"}">${edge == null ? "—" : (edge >= 0 ? "+" : "") + edge.toFixed(4)}</span>. Failure: the model is removed. ${status}</p>
+    </div>`;
+}
+
+// One plain-English call from Blue AI at the top of the page: the market most worth a look.
+function heroCall(side) {
+  const live = markets.filter((m) => m.tradable && (brainOf(m) || lastForecast(m) != null));
+  const pick = live.find((m) => m.category === 1 && brainOf(m)) || live.find((m) => brainOf(m)) || live[0];
+  if (!pick) return `<div class="hero hero-empty"><div class="label">Blue AI's call right now</div><p class="faint">Blue AI makes its next call on the next forecast run, usually within the hour.</p></div>`;
+  const b = brainOf(pick);
+  const f = b ? b.forecast : lastForecast(pick);
+  const s = (p) => (side === YES ? p : 1 - p);
+  const word = side === YES ? sideWords(pick)[0] : sideWords(pick)[1];
+  const leaning = b ? b.display.filter((d) => d.stance === (side === YES ? "Bullish" : "Bearish")).length : null;
+  return `
+    <div class="hero">
+      <div class="label">Blue AI's call right now</div>
+      <h3 class="hero-q">${esc(pick.question)}</h3>
+      <div class="hero-row">
+        <span class="hero-pct mono blue">${pct(s(f))}</span>
+        <span class="hero-word">${word}</span>
+        <span class="faint">${b ? `${leaning} of 3 brains lean ${word.toLowerCase()} · ${esc(b.confidence)}` : "latest model read"}</span>
+      </div>
+    </div>`;
+}
+
+// Shareable one-liner so friends can challenge the AI on a specific market.
+function shareText(m) {
+  const b = brainOf(m);
+  const [w1, w2] = sideWords(m);
+  const f = b ? b.forecast : lastForecast(m);
+  if (f == null) return null;
+  const up = f >= 0.5;
+  return `Blue AI says ${pct(up ? f : 1 - f)} ${up ? w1 : w2}: "${m.question}" Can you beat the machine? ${location.origin}${location.pathname}#${view}`;
+}
+
+async function shareMarket(id) {
+  const m = byId.get(id);
+  const text = m && shareText(m);
+  if (!text) return;
+  try {
+    if (navigator.share) await navigator.share({ text, title: "Up Down Blue AI" });
+    else { await navigator.clipboard.writeText(text); flash(`Copied. Send it to a friend.`); }
+  } catch { /* user cancelled the share sheet */ }
+}
+
+function flash(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
 }
 
 function renderCards(sel, list, side, emptyText) {
@@ -239,6 +348,7 @@ function renderCards(sel, list, side, emptyText) {
         ${mk(d?.belief, "belief")}${mk(f, "model")}${mk(m.price, "crowd")}
       </div>
       <div class="pkey"><span><i class="k1"></i>Market</span><span><i class="k2"></i>Blue AI model</span><span><i class="k3"></i>AI belief after human sway${d ? ` (${pct(d.sway)})` : ""}</span></div>
+      ${brainStrip(m)}
       <div class="ai-lines">
         <div class="ai-line"><span class="l"><b>Forecast</b> · what it believes</span><span class="r">${f == null ? "—" : `model ${pct(f)} · belief ${d ? pct(d.belief) : "—"}`}</span></div>
         <div class="ai-line"><span class="l"><b>Position</b> · what it holds</span><span class="r">${aiPosition(m)}</span></div>
@@ -248,7 +358,7 @@ function renderCards(sel, list, side, emptyText) {
         <label class="field"><input type="number" min="1" max="500" step="1" inputmode="decimal" placeholder="Amount" data-id="${m.id}" value="${typed[m.id] ?? ""}" /><span class="unit">tUSD</span></label>
         <button class="btn primary go" data-buy="${m.id}">Buy ${word}<span class="arrow ${side === YES ? "up" : "down"}">${side === YES ? "▲" : "▼"}</span></button>
       </div>
-      <div class="quick">${[10, 50, 100, 250].map((a) => `<button data-amt="${a}" data-for="${m.id}">${a}</button>`).join("")}<button class="linkish" data-detail="${m.id}">Rules, chart &amp; AI trades →</button></div>
+      <div class="quick">${[10, 50, 100, 250].map((a) => `<button data-amt="${a}" data-for="${m.id}">${a}</button>`).join("")}<button class="linkish" data-share="${m.id}">Challenge ↗</button><button class="linkish" data-detail="${m.id}">Rules &amp; trades →</button></div>
       <div class="quote" id="quote-${m.id}"></div>
     </article>`;
   }).join("");
@@ -256,6 +366,7 @@ function renderCards(sel, list, side, emptyText) {
     i.addEventListener("input", () => quote(Number(i.dataset.id), side, i.value));
     if (i.value) quote(Number(i.dataset.id), side, i.value);
   });
+  box.querySelectorAll("[data-share]").forEach((b) => b.addEventListener("click", () => shareMarket(Number(b.dataset.share))));
   box.querySelectorAll("[data-amt]").forEach((b) => b.addEventListener("click", () => {
     const i = box.querySelector(`input[data-id="${b.dataset.for}"]`);
     i.value = b.dataset.amt; quote(Number(b.dataset.for), side, i.value);
@@ -370,8 +481,9 @@ function renderAI() {
     <div class="actions"><span class="tag ${r.ai <= r.mk ? "ai" : "win"}">${r.ai <= r.mk ? "AI ahead" : "Humans ahead"}</span></div></div>`).join("")
     : `<div class="empty">The record fills in as markets settle.</div>`;
 
+  renderSurvival(settled);
   const P = log.policy || {};
-  $("#model-name").textContent = log.model ? `Model ${log.model}` : "";
+  $("#model-name").textContent = status?.brain ? `Blue Brain ${status.brain}` : log.model ? `Model ${log.model}` : "";
   $("#policy").innerHTML = `
     <div><h3>Forecast is not position</h3><p>Every hour it re-forecasts each open market. Forecasts and trades are separate records.</p></div>
     <div><h3>Humans can sway it</h3><p>Its belief blends its model with the market price. The weight on the crowd grows with human volume, up to ${pct(P.maxSway ?? 0.6)}.</p></div>
@@ -402,6 +514,7 @@ function tradeItem(m, x, tx) {
   const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
   return `<div class="item"><div class="when">${ago(x.t)}</div><div>
     <b>${x.action === "buy" ? "Bought" : "Sold"} ${x.side === "YES" ? w1 : w2} · ${num(x.value, 0)} tUSD</b>
+    ${whyCard(m, x)}
     <div class="quote" style="margin-top:8px"><table>
       ${row("Forecast", x.prevForecast != null ? `${pct(x.prevForecast)} → ${pct(x.forecast)}` : pct(x.forecast))}
       ${row("Belief after human sway", `${pct(x.belief)}${x.sway != null ? ` (sway ${pct(x.sway)})` : ""}`)}

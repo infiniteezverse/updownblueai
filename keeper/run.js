@@ -11,6 +11,7 @@ const { ethers } = require("ethers");
 const { loadContext, probability, dailyVolPct, MODEL } = require("./forecast");
 const { pick } = require("./questions");
 const { POLICY, decide } = require("./trader");
+const { brain, BRAIN_VERSION } = require("./brain");
 
 const DOCS = process.env.DOCS_DIR || path.join(__dirname, "..", "docs");
 const CONFIG = JSON.parse(fs.readFileSync(path.join(DOCS, "config.json"), "utf8"));
@@ -73,7 +74,7 @@ async function main() {
 
   const log = readJson(LOG_PATH, {});
   log.markets ||= {}; log.activity ||= []; log.ai ||= {};
-  const status = { lastRun: new Date().toISOString(), model: MODEL, created: [], resolved: [], trades: 0, warnings: [], errors: [] };
+  const status = { lastRun: new Date().toISOString(), model: MODEL, brain: BRAIN_VERSION, created: [], resolved: [], trades: 0, warnings: [], errors: [] };
   const err = (where, e) => {
     let name = e?.revert?.name;
     if (!name) { try { name = hub.interface.parseError(e?.data || e?.info?.error?.data || "0x")?.name; } catch {} }
@@ -153,6 +154,8 @@ async function main() {
           brier: cancelled ? null : {
             aiOpen: +(((rec.forecasts[0]?.p ?? rec.openProb) - y) ** 2).toFixed(4), aiLock: +((lastAi - y) ** 2).toFixed(4),
             crowd: +((crowd - y) ** 2).toFixed(4), naive: +((rec.openProb - y) ** 2).toFixed(4),
+            // survival test: Volatility Brain alone, scored at the same lock moment as the published forecast
+            vol1: rec.lockBrain?.modules?.["VOL-1"] != null ? +((rec.lockBrain.modules["VOL-1"] - y) ** 2).toFixed(4) : null,
           },
           // plain hit rate: did the side it leaned towards (>50%) actually happen?
           hit: cancelled ? null : { ai: (lastAi > 0.5) === (y === 1), crowd: (crowd > 0.5) === (y === 1) },
@@ -228,8 +231,13 @@ async function main() {
     if (!rec || STATE[Number(m.state)] !== "Open" || !tradePass) continue;
     const hoursLeft = (Number(m.closeTime) - now) / 3600;
     const q = { kind: rec.kind, a: rec.a, param: rec.param, startA: rec.startA, startB: rec.startB, nowA: spot[rec.a], nowB: rec.bAsset ? spot[rec.bAsset] : 0, hoursLeft };
-    const forecast = probability(q, ctx, "ai");
     const price = n18(v.priceYes);
+    // Blue Brain (phase 1): several models, regime-weighted, pooled; the published forecast drives the trader.
+    const snap = brain({ q, ctx, price });
+    const forecast = snap.forecast;
+    rec.brain = snap;
+    if (Number(m.lockTime) > now) rec.lockBrain = snap; // last snapshot before lock: what the survival test scores
+    rec.brainLog = [...(rec.brainLog || []), { t: new Date().toISOString(), ...snap }].slice(-48);
     const last = rec.forecasts[rec.forecasts.length - 1];
     const prev = last ? { p: last.p, spot: last.spot, t: last.t } : null;
     if (!last || Math.abs(last.p - forecast) >= 0.01) rec.forecasts.push({ t: new Date().toISOString(), p: +forecast.toFixed(4), spot: spot[rec.a] });
@@ -240,10 +248,10 @@ async function main() {
     try {
       const humanVolume = Math.max(0, n18(m.volume) - rec.aiVolume);
       const [yes, no, net] = await Promise.all([hub.yesShares(id, aiSigner.address), hub.noShares(id, aiSigner.address), hub.netIn(id, aiSigner.address)]);
-      const plan = decide({ forecast, price, humanVolume, b: n18(m.b), holdings: { yes: n18(yes), no: n18(no) }, netIn: n18(net), budgetLeft: budget });
+      const plan = decide({ forecast, price, humanVolume, b: n18(m.b), holdings: { yes: n18(yes), no: n18(no) }, netIn: n18(net), budgetLeft: budget * snap.sizeScale });
       rec.lastDecision = { t: new Date().toISOString(), ...Object.fromEntries(Object.entries(plan).map(([k, x]) => [k, typeof x === "number" ? +x.toFixed(4) : x])) };
       if (plan.action === "hold") continue;
-      const why = `Forecast ${pc(forecast)}, crowd ${pc(price)}, human sway ${pc(plan.sway)} → belief ${pc(plan.belief)}.`;
+      const why = `Forecast ${pc(forecast)}, crowd ${pc(price)}, human sway ${pc(plan.sway)} → belief ${pc(plan.belief)}. ${snap.note}`;
       // what changed in the data since its previous look at this market
       const volKey = rec.kind === "OUTPERFORM" ? "SPREAD" : rec.a;
       const move = prev?.spot ? (spot[rec.a] / prev.spot - 1) * 100 : null;
@@ -260,6 +268,7 @@ async function main() {
         const t = { t: new Date().toISOString(), action, side, value: +value.toFixed(2), shares: +shares.toFixed(2),
           priceBefore: +price.toFixed(4), priceAfter: +after.toFixed(4),
           prevForecast: prev ? prev.p : null, forecast: +forecast.toFixed(4), belief: +plan.belief.toFixed(4), sway: +plan.sway.toFixed(4),
+          brain: { regimeTitle: snap.regimeTitle, display: snap.display, reasons: snap.reasons, agreement: snap.agreement, confidence: snap.confidence },
           posBefore, posAfter, changed, reason: why, tx };
         rec.trades.push(t);
         status.trades++;
