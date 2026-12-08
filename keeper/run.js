@@ -154,6 +154,8 @@ async function main() {
           brier: cancelled ? null : {
             aiOpen: +(((rec.forecasts[0]?.p ?? rec.openProb) - y) ** 2).toFixed(4), aiLock: +((lastAi - y) ** 2).toFixed(4),
             crowd: +((crowd - y) ** 2).toFixed(4), naive: +((rec.openProb - y) ** 2).toFixed(4),
+            // survival test: Volatility Brain alone, scored at the same lock moment as the published forecast
+            vol1: rec.lockBrain?.modules?.["VOL-1"] != null ? +((rec.lockBrain.modules["VOL-1"] - y) ** 2).toFixed(4) : null,
           },
           // plain hit rate: did the side it leaned towards (>50%) actually happen?
           hit: cancelled ? null : { ai: (lastAi > 0.5) === (y === 1), crowd: (crowd > 0.5) === (y === 1) },
@@ -234,6 +236,7 @@ async function main() {
     const snap = brain({ q, ctx, price });
     const forecast = snap.forecast;
     rec.brain = snap;
+    if (Number(m.lockTime) > now) rec.lockBrain = snap; // last snapshot before lock: what the survival test scores
     rec.brainLog = [...(rec.brainLog || []), { t: new Date().toISOString(), ...snap }].slice(-48);
     const last = rec.forecasts[rec.forecasts.length - 1];
     const prev = last ? { p: last.p, spot: last.spot, t: last.t } : null;
@@ -265,6 +268,7 @@ async function main() {
         const t = { t: new Date().toISOString(), action, side, value: +value.toFixed(2), shares: +shares.toFixed(2),
           priceBefore: +price.toFixed(4), priceAfter: +after.toFixed(4),
           prevForecast: prev ? prev.p : null, forecast: +forecast.toFixed(4), belief: +plan.belief.toFixed(4), sway: +plan.sway.toFixed(4),
+          brain: { regimeTitle: snap.regimeTitle, display: snap.display, reasons: snap.reasons, agreement: snap.agreement, confidence: snap.confidence },
           posBefore, posAfter, changed, reason: why, tx };
         rec.trades.push(t);
         status.trades++;

@@ -45,8 +45,35 @@ test("high disagreement shrinks the forecast toward the base rate and cuts the t
 
 test("snapshot exposes everything the audit trail needs", () => {
   const s = brain({ q: upDown, ctx: ctxFor({ dailyVolPct: 3, ret24: 0.01 }), price: 0.5 });
-  for (const key of ["version", "regime", "modules", "weights", "base", "pooled", "disagreement", "disagreementLevel", "forecast", "sizeScale", "note"]) {
+  for (const key of ["version", "regime", "regimeTitle", "modules", "display", "weights", "base", "pooled", "disagreement", "agreement", "confidence", "forecast", "sizeScale", "reasons", "note"]) {
     assert.ok(key in s, key);
   }
   assert.match(s.note, /^Regime: /);
+  assert.deepEqual(s.display.map((d) => d.name), ["Volatility Brain", "Momentum Brain", "Crowd Brain"]);
+  assert.ok(s.reasons.length >= 2);
+});
+
+test("agreement and conviction are consistent with each other", () => {
+  const ctx = ctxFor({ dailyVolPct: 3, ret24: 0 });
+  const conflicted = brain({ q: upDown, ctx, price: 0.95 });
+  assert.ok(conflicted.agreement < 70);
+  assert.equal(conflicted.confidence, conflicted.agreement >= 40 ? "Medium conviction" : "Low conviction");
+});
+
+test("stances: a brain 10 points above 50% reads Bullish, inside the band reads Neutral", () => {
+  const { brainsOf } = require("./brain");
+  const ctx = ctxFor({ dailyVolPct: 3, ret24: 0 });
+  const mods = brainsOf(upDown, ctx, 0.52);
+  assert.equal(mods["CRD-1"], 0.52);
+  const s = brain({ q: upDown, ctx, price: 0.52 });
+  assert.equal(s.display.find((d) => d.id === "CRD-1").stance, "Neutral");
+  const s2 = brain({ q: upDown, ctx, price: 0.62 });
+  assert.equal(s2.display.find((d) => d.id === "CRD-1").stance, "Bullish");
+});
+
+test("reasons name the crowd gap and the regime", () => {
+  const ctx = ctxFor({ dailyVolPct: 3, ret24: 0.05 });
+  const s = brain({ q: upDown, ctx, price: 0.2 });
+  assert.ok(s.reasons.some((r) => /Crowd pricing below forecast/.test(r)));
+  assert.ok(s.reasons.some((r) => /Momentum positive/.test(r)));
 });
