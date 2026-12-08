@@ -73,6 +73,17 @@ async function loadContext(symbols) {
     const h = NAIVE_DAILY_VOL.SPREAD / Math.sqrt(24);
     vol.SPREAD = { mean: 0, sampleH: h, ewmaH: h, sigmaH: h, source: "naive-fallback" };
   }
+  // trailing 24h log return per key, used by the Brain's momentum module
+  const ret24 = (m) => {
+    if (!m) return 0;
+    const hours = [...m.keys()].sort((a, b) => a - b);
+    const last = hours[hours.length - 1];
+    const prior = m.get(last - 24 * 3600000);
+    return prior ? Math.log(m.get(last) / prior) : 0;
+  };
+  for (const s of symbols) if (vol[s]) vol[s].ret24 = ret24(hist[s]);
+  if (hist.BTC && hist.ETH) vol.SPREAD.ret24 = ret24(hist.ETH) - ret24(hist.BTC);
+  else vol.SPREAD.ret24 = 0;
   return { vol };
 }
 
@@ -81,11 +92,12 @@ async function loadContext(symbols) {
  * q: { kind, a, b, startA, startB, nowA, nowB, param, hoursLeft }   (prices as plain numbers)
  * mode: "ai" (clustered vol + small drift) | "naive" (long-run vol, no drift)
  */
-function probability(q, ctx, mode = "ai") {
+function probability(q, ctx, mode = "ai", hourlyDrift) {
   const T = Math.max(q.hoursLeft, 0.05);
   const naive = mode === "naive";
   const volOf = (k) => (naive ? NAIVE_DAILY_VOL[k] / Math.sqrt(24) : ctx.vol[k].sigmaH);
-  const driftOf = (k) => (naive ? 0 : 0.15 * ctx.vol[k].mean); // heavily shrunk momentum
+  // hourlyDrift (optional) overrides the drift; the Brain's momentum module uses it.
+  const driftOf = (k) => (hourlyDrift !== undefined ? hourlyDrift : naive ? 0 : 0.15 * ctx.vol[k].mean); // heavily shrunk momentum
   let p;
   if (q.kind === "OUTPERFORM") {
     const s0 = Math.log(q.nowA / q.startA) - Math.log(q.nowB / q.startB);
