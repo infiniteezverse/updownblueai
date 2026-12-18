@@ -1,32 +1,32 @@
 {
-  "lastRun": "2026-12-18T15:37:02.706Z",
+  "lastRun": "2026-12-18T20:05:28.446Z",
   "model": "vol-cluster-v0.2",
   "brain": "blue-brain-v1.0-phase1",
   "created": [
-    128,
-    129
+    130,
+    131
   ],
   "resolved": [
-    127,
-    126
+    117,
+    116
   ],
-  "trades": 1,
+  "trades": 2,
   "warnings": [],
   "errors": [],
   "dataSource": "coingecko-hourly-7d",
   "tradePass": true,
   "vault": {
-    "balance": 4832.48,
-    "fees": 79.66,
-    "pnl": -2845.51
+    "balance": 4677.2,
+    "fees": 82.01,
+    "pnl": -2849.13
   },
   "ai": {
     "address": "0x5A5eADadf5589875D1a8D115ab54506b5B3f9FB2",
-    "tusd": 12748.28,
-    "gasEth": 0.00073
+    "tusd": 12695.6,
+    "gasEth": 0.00072
   },
   "operator": {
     "address": "0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A",
-    "gasEth": 0.00126
+    "gasEth": 0.00125
   }
 }
