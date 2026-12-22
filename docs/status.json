@@ -1,22 +1,24 @@
 {
-  "lastRun": "2026-12-22T07:59:34.279Z",
+  "lastRun": "2026-12-22T15:42:05.923Z",
   "model": "vol-cluster-v0.2",
   "brain": "blue-brain-v1.0-phase1",
   "created": [
-    170,
-    171
+    172,
+    173,
+    174,
+    175
   ],
   "resolved": [
-    169,
-    168
+    171,
+    170
   ],
-  "trades": 2,
+  "trades": 0,
   "warnings": [],
   "errors": [],
   "dataSource": "coingecko-hourly-7d",
   "tradePass": true,
   "vault": {
-    "balance": 6883.6,
+    "balance": 6571.02,
     "fees": 111.19,
     "pnl": -4138.5
   },
