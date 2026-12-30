@@ -1,35 +1,36 @@
 {
-  "lastRun": "2026-12-30T14:37:58.278Z",
+  "lastRun": "2026-12-30T20:54:23.316Z",
   "model": "vol-cluster-v0.2",
   "brain": "blue-brain-v1.0-phase1",
   "created": [
-    257,
-    258
+    259,
+    260,
+    261,
+    262
   ],
   "resolved": [
-    256,
-    247,
-    246
+    258,
+    257
   ],
   "trades": 4,
   "warnings": [
-    "operator gas getting low (0.00066 ETH): top up 0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A from a Base Sepolia faucet"
+    "operator gas getting low (0.00065 ETH): top up 0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A from a Base Sepolia faucet"
   ],
   "errors": [],
   "dataSource": "coingecko-hourly-7d",
   "tradePass": true,
   "vault": {
-    "balance": 6605.07,
-    "fees": 152.49,
-    "pnl": -4768.48
+    "balance": 6187.84,
+    "fees": 153.8,
+    "pnl": -4754.23
   },
   "ai": {
     "address": "0x5A5eADadf5589875D1a8D115ab54506b5B3f9FB2",
-    "tusd": 14809.51,
-    "gasEth": 0.00051
+    "tusd": 14718.4,
+    "gasEth": 0.0005
   },
   "operator": {
     "address": "0xF1221B2b91917AF491F21CD01c8d76ECF88aca6A",
-    "gasEth": 0.00066
+    "gasEth": 0.00065
   }
 }
